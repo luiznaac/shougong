@@ -317,8 +317,44 @@ async def test_sync_reports_candidate_readings_for_an_unmatched_row(settings: Se
         assert (body["created"], body["already_in_queue"], body["unmatched"]) == (0, 0, 1)
         outcome = body["outcomes"][0]
         assert outcome["status"] == "error"
+        assert outcome["reason"] == "other_reading"
         assert [(candidate["simplified"], candidate["pinyin"]) for candidate in outcome["candidates"]] == [
             ("行", "xing2")
         ]
+    finally:
+        await instance.aclose()
+
+
+async def test_a_second_sync_reports_a_manually_resolved_reading_as_queued(
+    settings: Settings, httpserver: HTTPServer
+) -> None:
+    """A row whose pinyin never matches the dictionary must not re-nag once the
+    learner has added the one candidate by hand."""
+    _serve_login_page(httpserver)
+    httpserver.expect_request("/users/log_in", method="POST").respond_with_handler(accept_login)
+    _serve_exports(
+        httpserver,
+        characters=CHARACTERS_HEADER,
+        words=WORDS_HEADER,
+        dictionary=DICTIONARY_HEADER + "葡萄,pútao,grape,8,pu2tao2,grape,,,false\n",
+    )
+    instance = _instance(settings, httpserver)
+    try:
+        entry_id = await _seed_entry(instance, simplified="葡萄", pinyin="pu2 tao5", definitions=["grape"])
+        transport = httpx.ASGITransport(app=instance.app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+            await _connect(client)
+
+            first = (await client.post("/hanzihero/sync")).json()
+            assert (first["created"], first["already_in_queue"], first["unmatched"]) == (0, 0, 1)
+            outcome = first["outcomes"][0]
+            assert outcome["reason"] == "other_reading"
+            assert [candidate["id"] for candidate in outcome["candidates"]] == [entry_id]
+
+            picked = await client.post("/study-items", json={"dictionary_entry_id": entry_id})
+            assert picked.status_code == 201
+
+            second = (await client.post("/hanzihero/sync")).json()
+            assert (second["created"], second["already_in_queue"], second["unmatched"]) == (0, 1, 0)
     finally:
         await instance.aclose()

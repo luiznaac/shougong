@@ -224,7 +224,13 @@ def test_import_row_skipped_counts_each_bounded_reason_without_a_log(telemetry: 
     assert skipped.unit == "{row}"
     assert type(skipped.data).__name__ == "Sum"
     counts = {point.attributes["reason"]: point.value for point in skipped.data.data_points}
-    assert counts == {"format": 1, "not_found": 1, "ambiguous": 1, "duplicate": 1}
+    assert counts == {
+        "format": 1,
+        "not_found": 1,
+        "ambiguous": 1,
+        "other_reading": 1,
+        "duplicate": 1,
+    }
     assert all(set(point.attributes) == {"reason"} for point in skipped.data.data_points)
     assert _records(telemetry) == []
 

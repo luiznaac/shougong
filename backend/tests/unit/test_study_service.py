@@ -15,6 +15,7 @@ from shougong.usecase.strokes.service import StrokeService
 from shougong.usecase.study.model import (
     BatchImportRow,
     BatchRowStatus,
+    ImportSkipReason,
     PriorityEdge,
     SessionKind,
     StudyItemFilters,
@@ -620,6 +621,55 @@ async def test_import_batch_keeps_a_genuine_ambiguity_after_dropping_the_surname
     assert outcome.status is BatchRowStatus.ERROR
     assert [candidate.id for candidate in outcome.candidates] == [50, 51]
     assert study.items == []
+
+
+async def test_import_batch_treats_an_already_queued_exact_match_as_duplicate() -> None:
+    walk = DictionaryEntry(id=10, simplified="行", pinyin="xing2", definitions=("to walk",))
+    ok = DictionaryEntry(id=11, simplified="行", pinyin="xing2", definitions=("OK",))
+    study = FakeStudyItemRepository([make_study_item(entry=walk)])
+    service, _ = _batch_service([walk, ok], study=study)
+
+    report = await service.import_batch([BatchImportRow(hanzi="行", pinyin="xing2")])
+
+    assert report.outcomes[0].status is BatchRowStatus.SKIPPED
+    assert report.outcomes[0].detail == "já está na fila"
+
+
+async def test_import_batch_treats_an_already_queued_other_reading_as_duplicate() -> None:
+    grape = DictionaryEntry(id=20, simplified="葡萄", pinyin="pu2 tao5", definitions=("grape",))
+    study = FakeStudyItemRepository([make_study_item(entry=grape)])
+    service, _ = _batch_service([grape], study=study)
+
+    report = await service.import_batch([BatchImportRow(hanzi="葡萄", pinyin="pu2 tao2")])
+
+    assert report.outcomes[0].status is BatchRowStatus.SKIPPED
+    assert report.outcomes[0].detail == "já está na fila"
+
+
+async def test_import_batch_reports_a_single_other_reading_with_its_own_reason() -> None:
+    adult = DictionaryEntry(id=30, simplified="大人", pinyin="da4 ren5", definitions=("adult",))
+    service, study = _batch_service([adult])
+
+    report = await service.import_batch([BatchImportRow(hanzi="大人", pinyin="da4 ren2")])
+
+    outcome = report.outcomes[0]
+    assert outcome.status is BatchRowStatus.ERROR
+    assert outcome.reason is ImportSkipReason.OTHER_READING
+    assert [c.id for c in outcome.candidates] == [30]
+    assert study.items == []
+
+
+async def test_import_batch_keeps_a_multi_other_reading_as_ambiguous() -> None:
+    walk = DictionaryEntry(id=40, simplified="行", pinyin="xing2", definitions=("to walk",))
+    line = DictionaryEntry(id=41, simplified="行", pinyin="hang2", definitions=("line",))
+    service, _ = _batch_service([walk, line])
+
+    report = await service.import_batch([BatchImportRow(hanzi="行", pinyin="hang4")])
+
+    outcome = report.outcomes[0]
+    assert outcome.status is BatchRowStatus.ERROR
+    assert outcome.reason is ImportSkipReason.AMBIGUOUS
+    assert [c.id for c in outcome.candidates] == [40, 41]
 
 
 async def test_import_batch_skips_rows_already_queued_or_duplicated_in_file() -> None:

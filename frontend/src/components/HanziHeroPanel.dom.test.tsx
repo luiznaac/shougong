@@ -60,6 +60,7 @@ function outcome(overrides: Partial<BatchImportOutcome>): BatchImportOutcome {
     status: "created",
     study_item_id: 1,
     detail: null,
+    reason: null,
     candidates: [],
     ...overrides,
   };
@@ -81,6 +82,7 @@ function syncResponse(overrides: Partial<HanziHeroSyncResponse> = {}): HanziHero
         status: "error",
         study_item_id: null,
         detail: "Hanzi encontrado, mas nenhuma leitura gan4.",
+        reason: "other_reading",
         candidates: [candidate()],
       }),
       outcome({
@@ -90,6 +92,7 @@ function syncResponse(overrides: Partial<HanziHeroSyncResponse> = {}): HanziHero
         status: "error",
         study_item_id: null,
         detail: "Tom neutro não encontrado.",
+        reason: "other_reading",
         candidates: [
           candidate({ id: 1301, simplified: "着", pinyin: "zhao2", definitions: ["peça"] }),
         ],
@@ -221,7 +224,7 @@ describe("HanziHeroPanel", () => {
     expect(screen.queryByRole("status")).toBeNull();
   });
 
-  it("shows the count tiles and tabs across the result groups", async () => {
+  it("splits the unmatched bucket by reason across its tabs", async () => {
     const user = userEvent.setup();
     vi.mocked(api.getHanziHeroStatus).mockResolvedValue(connected());
     vi.mocked(api.syncHanziHero).mockResolvedValue(syncResponse());
@@ -233,10 +236,13 @@ describe("HanziHeroPanel", () => {
     expect(screen.getByLabelText("já na fila: 1")).toBeTruthy();
     expect(screen.getByLabelText("sem correspondência: 2")).toBeTruthy();
 
-    // The unmatched group is the default because it is the one needing attention.
+    // The rows needing attention are the default tab, but a single other
+    // reading is its own group, never lumped in with a genuine ambiguity.
     expect(
-      screen.getByRole("button", { name: "Sem correspondência (2)" }).getAttribute("aria-pressed"),
+      screen.getByRole("button", { name: "Outra leitura (2)" }).getAttribute("aria-pressed"),
     ).toBe("true");
+    expect(screen.getByRole("button", { name: "Ambíguos (0)" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Sem entrada (0)" })).toBeTruthy();
     expect(screen.getByText("干")).toBeTruthy();
     expect(screen.queryByText("学习")).toBeNull();
 
@@ -246,6 +252,72 @@ describe("HanziHeroPanel", () => {
 
     await user.click(screen.getByRole("button", { name: "Já na fila (1)" }));
     expect(screen.getByText("你好")).toBeTruthy();
+  });
+
+  it("separates a genuine ambiguity, an other reading and a missing entry", async () => {
+    const user = userEvent.setup();
+    vi.mocked(api.getHanziHeroStatus).mockResolvedValue(connected());
+    vi.mocked(api.syncHanziHero).mockResolvedValue(
+      syncResponse({
+        created: 0,
+        already_in_queue: 0,
+        unmatched: 3,
+        outcomes: [
+          outcome({
+            row: 1,
+            hanzi: "行",
+            pinyin: "xing2",
+            status: "error",
+            study_item_id: null,
+            detail: "múltiplas entradas do dicionário casam: #1, #2",
+            reason: "ambiguous",
+            candidates: [
+              candidate({ id: 1, simplified: "行", pinyin: "xing2", definitions: ["to walk"] }),
+              candidate({ id: 2, simplified: "行", pinyin: "xing2", definitions: ["OK"] }),
+            ],
+          }),
+          outcome({
+            row: 2,
+            hanzi: "大人",
+            pinyin: "da4 ren2",
+            status: "error",
+            study_item_id: null,
+            detail: "leitura diferente no dicionário: #3",
+            reason: "other_reading",
+            candidates: [
+              candidate({ id: 3, simplified: "大人", pinyin: "da4 ren5", definitions: ["adult"] }),
+            ],
+          }),
+          outcome({
+            row: 3,
+            hanzi: "她的",
+            pinyin: "ta1 de5",
+            status: "error",
+            study_item_id: null,
+            detail: "hanzi não encontrado no dicionário",
+            reason: "not_found",
+            candidates: [],
+          }),
+        ],
+      }),
+    );
+    renderPanel();
+
+    await user.click(await screen.findByRole("button", { name: "Sincronizar agora" }));
+
+    expect(
+      (await screen.findByRole("button", { name: "Ambíguos (1)" })).getAttribute("aria-pressed"),
+    ).toBe("true");
+    expect(screen.getByText("行")).toBeTruthy();
+    expect(screen.queryByText("大人")).toBeNull();
+
+    await user.click(screen.getByRole("button", { name: "Outra leitura (1)" }));
+    expect(screen.getByText("大人")).toBeTruthy();
+    expect(screen.queryByText("行")).toBeNull();
+
+    await user.click(screen.getByRole("button", { name: "Sem entrada (1)" }));
+    expect(screen.getByText("她的")).toBeTruthy();
+    expect(screen.getByText("hanzi não encontrado no dicionário")).toBeTruthy();
   });
 
   it("shows unmatched rows with their candidate readings inline", async () => {

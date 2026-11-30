@@ -340,13 +340,16 @@ Request: `{ "rows": [ { "hanzi": "学习", "pinyin": "xue2 xi2" } ] }` (1-1000 r
       "status": "created",
       "study_item_id": 42,
       "detail": null,
+      "reason": null,
       "candidates": []
     }
   ]
 }
 ```
 
-`status` is `created | skipped | error`. An `error` row with `candidates` populated means the row was ambiguous or the pinyin did not match exactly; the client can offer those dictionary entries and resolve via `POST /study-items`.
+`status` is `created | skipped | error`. An `error` row carries a bounded `reason` — `format`, `not_found`, `ambiguous`, or `other_reading` — and `candidates` populated from the dictionary. `ambiguous` offers several entries to choose between; `other_reading` offers exactly one entry the dictionary stores under a different reading than the row supplied (a single confirm, not a choice). Either way the client resolves the row via `POST /study-items`.
+
+A candidate that is already a study item resolves the row to it, so a re-upload reports that row as `skipped` ("já está na fila") instead of re-offering a reading the learner already picked — including a pinyin-mismatched single candidate that could never match exactly.
 
 The dictionary is imported under one set-level policy (see [data model](./03-data-model.md#dictionary_entry)): alias rows that only point at another form of the same word are dropped when a real entry exists, and byte-identical duplicates are removed. So a common HSK word whose only collision was such an alias or duplicate — `了`, `吃` — now resolves to a single entry and its row is `created`.
 
@@ -452,6 +455,7 @@ For dialogue readings, words carry a `speaker`; `speakers` at the reading level 
       "status": "created",
       "study_item_id": 42,
       "detail": null,
+      "reason": null,
       "candidates": []
     }
   ]
@@ -459,7 +463,7 @@ For dialogue readings, words carry a `speaker`; `speakers` at the reading level 
 ```
 
 - `created` counts new study items; `already_in_queue` counts rows the import skipped as duplicates (an idempotent re-sync); `unmatched` counts rows no dictionary entry resolved.
-- `outcomes` is one row per submitted row, renumbered across the import chunks, in the same shape as `BatchImportOutcomeResponse`; an unmatched row's `candidates` carry the dictionary readings the learner can inspect.
+- `outcomes` is one row per submitted row, renumbered across the import chunks, in the same shape as `BatchImportOutcomeResponse`; an unmatched row's `reason` and `candidates` say why and carry the dictionary readings the learner can inspect. A candidate the learner already added resolves the row to `skipped`, so a re-sync never re-offers a reading already picked — even one whose pinyin differs from HanziHero's.
 - A successful run stamps `last_synced_at`. If any fetch fails — or the stored session is stale and HanziHero answers with its login redirect — nothing is imported, `last_synced_at` does not advance, and the run makes no further export requests.
 - `409 hanzihero_reconnect_required` means the stored session expired; reconnect via `POST /hanzihero/connection`. `409 hanzihero_not_connected` means no session is stored yet.
 

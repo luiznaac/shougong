@@ -164,6 +164,7 @@ export function CsvImportPanel() {
             status: "error",
             study_item_id: null,
             detail: `falha ao enviar: ${detail}`,
+            reason: null,
             candidates: [],
           };
           return next;

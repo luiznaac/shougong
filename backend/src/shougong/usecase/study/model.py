@@ -113,11 +113,18 @@ class BatchRowStatus(StrEnum):
 
 
 class ImportSkipReason(StrEnum):
-    """The bounded reason a batch-import row produced no item."""
+    """The bounded reason a batch-import row produced no item.
+
+    `AMBIGUOUS` is a genuine choice between several entries; `OTHER_READING` is a
+    single entry the dictionary stores under a different reading than the row
+    supplied (the learner can still confirm it by hand, but there is nothing to
+    choose between).
+    """
 
     FORMAT = "format"
     NOT_FOUND = "not_found"
     AMBIGUOUS = "ambiguous"
+    OTHER_READING = "other_reading"
     DUPLICATE = "duplicate"
 
 
@@ -139,8 +146,10 @@ class BatchImportOutcome:
     status: BatchRowStatus
     study_item_id: int | None = None
     detail: str | None = None  # reason a row was skipped or errored
-    # populated when `detail` is an ambiguous-match error: the entries the
-    # caller can choose between to resolve the row (e.g. via `POST /study-items`)
+    # the bounded reason an error row produced no item; None for created/skipped
+    reason: ImportSkipReason | None = None
+    # populated when `detail` is an unresolved error: the entries the caller can
+    # choose between to resolve the row (e.g. via `POST /study-items`)
     candidates: tuple[DictionaryEntry, ...] = ()
 
 

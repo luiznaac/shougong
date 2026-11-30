@@ -237,46 +237,77 @@ function SyncStep({
   );
 }
 
-type ResultTab = "created" | "queued" | "unmatched";
+type ResultTab = "created" | "queued" | "ambiguous" | "other_reading" | "not_found";
 
-interface ResultGroup {
-  key: ResultTab;
-  tabLabel: string;
+// The three headline tiles stay the server's aggregate counts; the tabs below
+// break the "unmatched" bucket down by the bounded reason the row produced no
+// item, so a single-other-reading confirm never sits under "ambiguous".
+interface TileGroup {
+  key: string;
   tileLabel: string;
-  status: BatchImportOutcome["status"];
   tone: string;
   count: (result: HanziHeroSyncResponse) => number;
 }
 
-const RESULT_GROUPS: ResultGroup[] = [
+const TILE_GROUPS: TileGroup[] = [
   {
     key: "created",
-    tabLabel: "Criados",
     tileLabel: "criados",
-    status: "created",
     tone: "text-emerald-300",
     count: (result) => result.created,
   },
   {
     key: "queued",
-    tabLabel: "Já na fila",
     tileLabel: "já na fila",
-    status: "skipped",
     tone: "text-slate-200",
     count: (result) => result.already_in_queue,
   },
   {
     key: "unmatched",
-    tabLabel: "Sem correspondência",
     tileLabel: "sem correspondência",
-    status: "error",
     tone: "text-amber-300",
     count: (result) => result.unmatched,
   },
 ];
 
+interface ResultTabDef {
+  key: ResultTab;
+  label: string;
+  matches: (outcome: BatchImportOutcome) => boolean;
+}
+
+const RESULT_TABS: ResultTabDef[] = [
+  { key: "created", label: "Criados", matches: (outcome) => outcome.status === "created" },
+  { key: "queued", label: "Já na fila", matches: (outcome) => outcome.status === "skipped" },
+  {
+    key: "ambiguous",
+    label: "Ambíguos",
+    matches: (outcome) => outcome.status === "error" && outcome.reason === "ambiguous",
+  },
+  {
+    key: "other_reading",
+    label: "Outra leitura",
+    matches: (outcome) => outcome.status === "error" && outcome.reason === "other_reading",
+  },
+  {
+    key: "not_found",
+    label: "Sem entrada",
+    matches: (outcome) =>
+      outcome.status === "error" &&
+      outcome.reason !== "ambiguous" &&
+      outcome.reason !== "other_reading",
+  },
+];
+
+function tabCount(result: HanziHeroSyncResponse, tab: ResultTabDef): number {
+  return result.outcomes.filter(tab.matches).length;
+}
+
 function defaultTab(result: HanziHeroSyncResponse): ResultTab {
-  if (result.unmatched > 0) return "unmatched";
+  for (const key of ["ambiguous", "other_reading", "not_found"] as const) {
+    const tab = RESULT_TABS.find((candidate) => candidate.key === key);
+    if (tab && tabCount(result, tab) > 0) return key;
+  }
   if (result.created > 0) return "created";
   return "queued";
 }
@@ -284,7 +315,7 @@ function defaultTab(result: HanziHeroSyncResponse): ResultTab {
 function ResultTiles({ result }: { result: HanziHeroSyncResponse }) {
   return (
     <div className="grid grid-cols-3 gap-2">
-      {RESULT_GROUPS.map((group) => {
+      {TILE_GROUPS.map((group) => {
         const value = group.count(result);
         return (
           <div
@@ -356,8 +387,9 @@ function ResultStep({
   onPick: (row: number, entryId: number) => void;
 }) {
   const [tab, setTab] = useState<ResultTab>(() => defaultTab(result));
-  const active = RESULT_GROUPS.find((group) => group.key === tab) ?? RESULT_GROUPS[2];
-  const rows = result.outcomes.filter((outcome) => outcome.status === active.status);
+  const active =
+    RESULT_TABS.find((group) => group.key === tab) ?? RESULT_TABS[RESULT_TABS.length - 1];
+  const rows = result.outcomes.filter(active.matches);
 
   return (
     <div className="space-y-4">
@@ -365,7 +397,7 @@ function ResultStep({
 
       <div>
         <div className="flex flex-wrap gap-1.5">
-          {RESULT_GROUPS.map((group) => (
+          {RESULT_TABS.map((group) => (
             <button
               key={group.key}
               type="button"
@@ -378,14 +410,14 @@ function ResultStep({
                   : "text-slate-500 hover:text-slate-300",
               ].join(" ")}
             >
-              {`${group.tabLabel} (${group.count(result)})`}
+              {`${group.label} (${tabCount(result, group)})`}
             </button>
           ))}
         </div>
         {rows.length === 0 ? (
           <p className="mt-2 text-xs text-slate-500">Nenhum item neste grupo.</p>
         ) : (
-          <ul className="mt-2" aria-label={`Itens ${active.tileLabel}`}>
+          <ul className="mt-2" aria-label={`Itens ${active.label}`}>
             {rows.map((outcome) => (
               <OutcomeRow
                 key={outcome.row}
