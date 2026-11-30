@@ -26,4 +26,4 @@ Vocabulary: **module**, **interface**, **seam**, **adapter**.
 - `frontend/vite.config.ts` — dev server port, `/api` proxy target and production base path.
 - `package.json` (root) — the script shims every command in the README runs.
 - `docker-compose.yml`, `Dockerfile`, `deploy/` — the local stack and the combined production image.
-- `scripts/release.sh` — cut a release: validate the repository state, then create the `v*` tag and GitHub Release, which fires `.github/workflows/docker-publish.yml`; driven by the family's `create-release` flow (see [AGENTS.md](../AGENTS.md)), with the curated history on the [Releases page](https://github.com/luiznaac/shougong/releases).
+- Releases — cut through the family's `create-release` skill (see [AGENTS.md](../AGENTS.md)), which ships its own `release.sh`: it validates the repository state, then creates the `v*` tag and GitHub Release, which fires `.github/workflows/docker-publish.yml`; the curated history is on the [Releases page](https://github.com/luiznaac/shougong/releases).
