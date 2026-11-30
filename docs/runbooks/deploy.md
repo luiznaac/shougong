@@ -37,7 +37,7 @@ The published host ports are configurable with `HTTP_PORT` and `WEB_HOST_PORT`; 
 
 A merge to `master` never publishes. `.github/workflows/docker-publish.yml` publishes
 `luiznaac/shougong` only on a deliberate `v*` release tag, cut on an explicit maintainer
-instruction through the family's `create-release` flow (which drives `scripts/release.sh`). The
+instruction through the family's `create-release` flow (which ships its own `release.sh`). The
 curated history lives on the [Releases page](https://github.com/luiznaac/shougong/releases). The
 workflow tags immutable semver, major.minor and short-SHA images, moving `latest` only on a release.
 On a pull request it builds the same image with `push: false`, so a broken Dockerfile fails CI before
