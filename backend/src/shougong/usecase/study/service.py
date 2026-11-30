@@ -45,6 +45,7 @@ def _batch_outcome(
     *,
     study_item_id: int | None = None,
     detail: str | None = None,
+    reason: ImportSkipReason | None = None,
     candidates: tuple[DictionaryEntry, ...] = (),
 ) -> BatchImportOutcome:
     return BatchImportOutcome(
@@ -54,6 +55,7 @@ def _batch_outcome(
         status=status,
         study_item_id=study_item_id,
         detail=detail,
+        reason=reason,
         candidates=candidates,
     )
 
@@ -180,6 +182,7 @@ class StudyService:
                             pinyin,
                             BatchRowStatus.ERROR,
                             detail=resolved.detail,
+                            reason=resolved.reason,
                             candidates=resolved.candidates,
                         )
                     )
@@ -220,6 +223,12 @@ class StudyService:
         `v` — see `sanitize_pinyin`), so the row's pinyin is sanitised the same way
         before the exact match. This canonicalises case/ü-spelling only; it never
         touches tones or syllables.
+
+        A candidate that is already a study item resolves the row to it, so a
+        re-sync reports "already in queue" instead of re-offering a reading the
+        learner has already picked by hand. This matters most when the row's
+        pinyin never matches the dictionary exactly: without it, the same single
+        candidate would be re-flagged on every sync forever.
         """
         if not hanzi:
             return _Unresolved(ImportSkipReason.FORMAT, "hanzi vazio")
@@ -235,21 +244,41 @@ class StudyService:
         candidates = _without_surnames(found)
 
         matches = [entry for entry in candidates if entry.pinyin == sanitize_pinyin(pinyin)]
-        if not matches:
-            listed = ", ".join(_describe(entry) for entry in candidates)
-            return _Unresolved(
-                ImportSkipReason.AMBIGUOUS,
-                f"sem correspondência exata; outras leituras no dicionário: {listed}",
-                tuple(candidates),
-            )
-        if len(matches) > 1:
+        if matches:
+            queued = await self._first_queued(matches)
+            if queued is not None:
+                return queued
+            if len(matches) == 1:
+                return matches[0]
             listed = ", ".join(_describe(entry) for entry in matches)
             return _Unresolved(
                 ImportSkipReason.AMBIGUOUS,
                 f"múltiplas entradas do dicionário casam: {listed}",
                 tuple(matches),
             )
-        return matches[0]
+
+        queued = await self._first_queued(candidates)
+        if queued is not None:
+            return queued
+        listed = ", ".join(_describe(entry) for entry in candidates)
+        if len(candidates) == 1:
+            return _Unresolved(
+                ImportSkipReason.OTHER_READING,
+                f"leitura diferente no dicionário: {listed}",
+                tuple(candidates),
+            )
+        return _Unresolved(
+            ImportSkipReason.AMBIGUOUS,
+            f"sem correspondência exata; outras leituras no dicionário: {listed}",
+            tuple(candidates),
+        )
+
+    async def _first_queued(self, entries: Sequence[DictionaryEntry]) -> DictionaryEntry | None:
+        """The first of `entries` that is already a study item, if any."""
+        for entry in entries:
+            if await self._study.exists_for_entry(entry.id):
+                return entry
+        return None
 
     async def list_items(
         self,

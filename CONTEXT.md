@@ -44,6 +44,7 @@ The vocabulary of the handwriting trainer. Terms are defined in the product's la
 - **HanziHero connection** — the stored HanziHero session cookie with its connected-at and last-synced-at instants. The email/username and password are sent once for the server-side login and never stored.
 - **Sync (HanziHero sync)** — the one-way, additive import of the learner's known HanziHero items into shougong as study items. It never deletes or updates existing items.
 - **Skipped item** — a HanziHero item the learner marked as known without drilling it. Skipped items are excluded from the sync.
-- **Already in queue** — a HanziHero item a sync recognised as a duplicate of one already queued; a re-sync reports it instead of creating a second copy.
-- **Unmatched item** — a HanziHero item whose hanzi plus reading matched no dictionary entry, so a sync enqueues nothing for it; the run reports it with the candidate readings to inspect.
+- **Already in queue** — a HanziHero item a sync recognised as a duplicate of one already queued, including a dictionary entry the learner added by hand from an earlier run's candidates; a re-sync reports it instead of creating a second copy or re-offering the choice.
+- **Unmatched item** — a HanziHero item a sync could not resolve, so it enqueues nothing for it; the run reports it with a bounded reason and the candidate readings to inspect.
+- **Other reading** — an unmatched item whose hanzi exists in the dictionary under exactly one different reading (often a neutral-tone difference). It is a single confirm to add anyway, distinct from an **ambiguous** item with several entries to choose between.
 - **Surname entry** — a dictionary entry that is a proper noun whose gloss is `surname X`. Stored pinyin is lower-cased, so it collides with the common reading of the same hanzi; the import drops it as a candidate whenever a common entry exists, so `明` resolves to "bright", never "surname Ming".

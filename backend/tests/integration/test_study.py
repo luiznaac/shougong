@@ -114,6 +114,7 @@ async def test_batch_import_reports_candidates_for_an_ambiguous_row(
     body = response.json()
     outcome = body["outcomes"][0]
     assert outcome["status"] == "error"
+    assert outcome["reason"] == "ambiguous"
     assert {c["id"] for c in outcome["candidates"]} == {id_a, id_b}
 
     # resolve the ambiguity by adding one of the offered candidates directly
@@ -131,6 +132,7 @@ async def test_batch_import_offers_other_readings_when_pinyin_does_not_match(
 
     outcome = response.json()["outcomes"][0]
     assert outcome["status"] == "error"
+    assert outcome["reason"] == "other_reading"
     assert [c["id"] for c in outcome["candidates"]] == [entry_id]
 
     # confirmed manually anyway, despite the pinyin mismatch

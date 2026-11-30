@@ -255,8 +255,11 @@ class BatchImportOutcomeResponse(BaseModel):
     status: str  # "created" | "skipped" | "error"
     study_item_id: int | None
     detail: str | None
-    # populated when `status` is "error" and more than one dictionary entry matched:
-    # pick one and POST it to /study-items to resolve the row.
+    # the bounded reason an "error" row produced no item ("format" | "not_found" |
+    # "ambiguous" | "other_reading"); None otherwise.
+    reason: str | None
+    # populated when `status` is "error" and the dictionary offers entries: pick
+    # one and POST it to /study-items to resolve the row.
     candidates: list[DictionaryEntryResponse] = Field(default_factory=list)
 
     @classmethod
@@ -268,6 +271,7 @@ class BatchImportOutcomeResponse(BaseModel):
             status=outcome.status.value,
             study_item_id=outcome.study_item_id,
             detail=outcome.detail,
+            reason=outcome.reason.value if outcome.reason is not None else None,
             candidates=[DictionaryEntryResponse.from_domain(entry) for entry in outcome.candidates],
         )
 

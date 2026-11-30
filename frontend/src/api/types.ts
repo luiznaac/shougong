@@ -134,6 +134,11 @@ export interface BatchImportRowRequest {
 
 export type BatchRowStatus = "created" | "skipped" | "error";
 
+// Why an "error" row produced no item: a malformed row, a hanzi the dictionary
+// lacks, a genuine choice among several entries, or one entry stored under a
+// different reading (a single manual confirm, not a choice).
+export type BatchRowReason = "format" | "not_found" | "ambiguous" | "other_reading" | "duplicate";
+
 export interface BatchImportOutcome {
   row: number; // 1-based position in the submitted list
   hanzi: string;
@@ -141,8 +146,9 @@ export interface BatchImportOutcome {
   status: BatchRowStatus;
   study_item_id: number | null;
   detail: string | null;
-  // populated when `status` is "error" and more than one dictionary entry
-  // matched: pick one and POST it to /study-items to resolve the row.
+  reason: BatchRowReason | null;
+  // populated when `status` is "error" and the dictionary offers entries: pick
+  // one and POST it to /study-items to resolve the row.
   candidates: DictionaryEntry[];
 }
 
