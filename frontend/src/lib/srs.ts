@@ -38,16 +38,10 @@ export const LEVELS: LevelSpec[] = [
   { level: "expert-1", group: "expert", label: "Expert I", maxStabilityDays: 120 },
   { level: "expert-2", group: "expert", label: "Expert II", maxStabilityDays: 240 },
   { level: "expert-3", group: "expert", label: "Expert III", maxStabilityDays: 365 },
-  { level: "master", group: "master", label: "Master", maxStabilityDays: Infinity },
+  { level: "master", group: "master", label: "Master", maxStabilityDays: Number.POSITIVE_INFINITY },
 ];
 
-export const GROUP_ORDER: SrsGroup[] = [
-  "novice",
-  "apprentice",
-  "journeyman",
-  "expert",
-  "master",
-];
+export const GROUP_ORDER: SrsGroup[] = ["novice", "apprentice", "journeyman", "expert", "master"];
 
 export const GROUP_LABEL: Record<SrsGroup, string> = {
   novice: "Novice",
@@ -79,27 +73,10 @@ export function levelOf(card: SrsCard): SrsLevel {
   return "master";
 }
 
-export function groupOf(card: SrsCard): SrsGroup {
-  return BY_LEVEL[levelOf(card)].group;
-}
-
 export function levelLabel(level: SrsLevel): string {
   return BY_LEVEL[level].label;
 }
 
 export function levelColor(level: SrsLevel): string {
   return GROUP_COLOR[BY_LEVEL[level].group];
-}
-
-/** Counts per group, in GROUP_ORDER. */
-export function tallyGroups(cards: SrsCard[]): Record<SrsGroup, number> {
-  const out: Record<SrsGroup, number> = {
-    novice: 0,
-    apprentice: 0,
-    journeyman: 0,
-    expert: 0,
-    master: 0,
-  };
-  for (const c of cards) out[groupOf(c)] += 1;
-  return out;
 }

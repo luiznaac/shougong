@@ -2,17 +2,24 @@
 
 from __future__ import annotations
 
-from datetime import datetime
-from typing import Literal
+from collections.abc import Callable, Mapping, Sequence
+from datetime import date, datetime
+from typing import Literal, Self
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
-from shougong.usecase.dictionary.model import DictionaryEntry
+from shougong.usecase.commons.page import Page
+from shougong.usecase.dictionary.model import DictionaryEntry, DictionaryMeaning, DictionaryWordGroup, RelatedEntry
+from shougong.usecase.hanzihero.model import HanziHeroStatus, HanziHeroSyncReport
 from shougong.usecase.health.checker import HealthCheckResult
+from shougong.usecase.insights.model import ExtraStudyReport, InsightBucket, StudyOverview
 from shougong.usecase.reading.model import (
     GenerationAttempt,
     ReadingFormat,
+    ReadingMatch,
     ReadingRequest,
+    ReadingSummary,
+    ReadingSummaryPage,
     ReadingToken,
     ReadingTopic,
     ReadingWord,
@@ -24,8 +31,41 @@ from shougong.usecase.reading.vocabulary import (
 )
 from shougong.usecase.srs.model import SrsCard, SrsRating, SrsReviewLog
 from shougong.usecase.strokes.model import CharacterStrokes
-from shougong.usecase.study.model import BatchImportOutcome, BatchImportReport, ReviewResult, StudyItem
+from shougong.usecase.study.model import (
+    BATCH_IMPORT_LIMIT,
+    BatchImportOutcome,
+    BatchImportReport,
+    PriorityEdge,
+    ReviewResult,
+    StudyItem,
+    StudySession,
+)
 from shougong.usecase.study_item_history.model import StudyItemHistory
+
+
+class PageResponse[T](BaseModel):
+    """The redesign's list envelope: one page plus the exact filtered total.
+
+    The page's order is authoritative; the client pages by `limit`/`offset` and
+    never re-sorts.
+    """
+
+    items: list[T]
+    total: int
+    limit: int
+    offset: int
+
+
+def page_response[PageItem, ResponseItem](
+    page: Page[PageItem], mapper: Callable[[PageItem], ResponseItem]
+) -> PageResponse[ResponseItem]:
+    """Wrap a domain page in the envelope, mapping each row to its transport DTO."""
+    return PageResponse[ResponseItem](
+        items=[mapper(item) for item in page.items],
+        total=page.total,
+        limit=page.limit,
+        offset=page.offset,
+    )
 
 
 class HealthCheckResponse(BaseModel):
@@ -47,8 +87,11 @@ class DictionaryEntryResponse(BaseModel):
     simplified: str
     pinyin: str
     definitions: list[str]
+    # The word's HSK vocabulary level; null outside HSK 3.0.
     hsk_level: int | None
     pos_tags: list[str]
+    # Derived from the characters' writing levels; null when none has one.
+    handwriting_level: int | None
 
     @classmethod
     def from_domain(cls, entry: DictionaryEntry) -> DictionaryEntryResponse:
@@ -59,7 +102,58 @@ class DictionaryEntryResponse(BaseModel):
             definitions=list(entry.definitions),
             hsk_level=entry.hsk_level,
             pos_tags=list(entry.pos_tags),
+            handwriting_level=entry.handwriting_level,
         )
+
+
+class DictionaryMeaningResponse(BaseModel):
+    """One sense of a word, enqueueable through its own dictionary entry id."""
+
+    entry_id: int
+    definitions: list[str]
+
+    @classmethod
+    def from_domain(cls, meaning: DictionaryMeaning) -> Self:
+        return cls(entry_id=meaning.entry_id, definitions=list(meaning.definitions))
+
+
+class DictionaryWordResponse(BaseModel):
+    """One dictionary search result: a word and reading with every meaning."""
+
+    simplified: str
+    pinyin: str
+    hsk_level: int | None
+    pos_tags: list[str]
+    handwriting_level: int | None
+    meanings: list[DictionaryMeaningResponse]
+
+    @classmethod
+    def from_domain(cls, word: DictionaryWordGroup) -> Self:
+        return cls(
+            simplified=word.simplified,
+            pinyin=word.pinyin,
+            hsk_level=word.hsk_level,
+            pos_tags=list(word.pos_tags),
+            handwriting_level=word.handwriting_level,
+            meanings=[DictionaryMeaningResponse.from_domain(meaning) for meaning in word.meanings],
+        )
+
+
+class RelatedEntryResponse(DictionaryEntryResponse):
+    # The study item queuing this word, or None when it is not queued.
+    study_item_id: int | None
+
+    @classmethod
+    def from_related(cls, related: RelatedEntry) -> Self:
+        entry = DictionaryEntryResponse.from_domain(related.entry)
+        return cls(**entry.model_dump(), study_item_id=related.study_item_id)
+
+
+class RelatedEntriesResponse(BaseModel):
+    items: list[RelatedEntryResponse]
+    total: int
+    limit: int
+    offset: int
 
 
 class CharacterStrokesResponse(BaseModel):
@@ -99,14 +193,45 @@ class StudyItemResponse(BaseModel):
     entry: DictionaryEntryResponse
     card: SrsCardResponse
     created_at: datetime
+    # Opaque display-ordering key for the lesson queue; null when not pinned.
+    priority_position: int | None
+    # Derived on read by the insights slice; false wherever the caller does not annotate it.
+    is_leech: bool = False
+    # Per-character writing level; null for a character with no level. Populated
+    # on the study session, empty elsewhere.
+    character_writing_levels: dict[str, int | None] = Field(default_factory=dict)
 
     @classmethod
-    def from_domain(cls, item: StudyItem) -> StudyItemResponse:
+    def from_domain(cls, item: StudyItem, *, is_leech: bool = False) -> Self:
         return cls(
             id=item.id,
             entry=DictionaryEntryResponse.from_domain(item.entry),
             card=SrsCardResponse.from_domain(item.card),
             created_at=item.created_at,
+            priority_position=item.priority_position,
+            is_leech=is_leech,
+            character_writing_levels=dict(item.character_writing_levels or {}),
+        )
+
+
+class PriorityRequest(BaseModel):
+    position: Literal["front", "back"]
+
+    def to_domain(self) -> PriorityEdge:
+        return PriorityEdge(self.position)
+
+
+class StudySessionResponse(BaseModel):
+    session_id: str
+    kind: Literal["lesson", "review"]
+    items: list[StudyItemResponse]
+
+    @classmethod
+    def from_domain(cls, session: StudySession) -> Self:
+        return cls(
+            session_id=session.session_id,
+            kind=session.kind.value,
+            items=[StudyItemResponse.from_domain(item) for item in session.items],
         )
 
 
@@ -120,7 +245,7 @@ class BatchImportRowRequest(BaseModel):
 
 
 class BatchImportRequest(BaseModel):
-    rows: list[BatchImportRowRequest] = Field(min_length=1, max_length=1000)
+    rows: list[BatchImportRowRequest] = Field(min_length=1, max_length=BATCH_IMPORT_LIMIT)
 
 
 class BatchImportOutcomeResponse(BaseModel):
@@ -130,8 +255,11 @@ class BatchImportOutcomeResponse(BaseModel):
     status: str  # "created" | "skipped" | "error"
     study_item_id: int | None
     detail: str | None
-    # populated when `status` is "error" and more than one dictionary entry matched:
-    # pick one and POST it to /study-items to resolve the row.
+    # the bounded reason an "error" row produced no item ("format" | "not_found" |
+    # "ambiguous" | "other_reading"); None otherwise.
+    reason: str | None
+    # populated when `status` is "error" and the dictionary offers entries: pick
+    # one and POST it to /study-items to resolve the row.
     candidates: list[DictionaryEntryResponse] = Field(default_factory=list)
 
     @classmethod
@@ -143,8 +271,14 @@ class BatchImportOutcomeResponse(BaseModel):
             status=outcome.status.value,
             study_item_id=outcome.study_item_id,
             detail=outcome.detail,
+            reason=outcome.reason.value if outcome.reason is not None else None,
             candidates=[DictionaryEntryResponse.from_domain(entry) for entry in outcome.candidates],
         )
+
+
+def _count_status(outcomes: Sequence[BatchImportOutcomeResponse], status: str) -> int:
+    """How many of the import outcomes landed on `status`."""
+    return sum(1 for outcome in outcomes if outcome.status == status)
 
 
 class BatchImportResponse(BaseModel):
@@ -157,9 +291,9 @@ class BatchImportResponse(BaseModel):
     def from_domain(cls, report: BatchImportReport) -> BatchImportResponse:
         outcomes = [BatchImportOutcomeResponse.from_domain(o) for o in report.outcomes]
         return cls(
-            created=sum(1 for o in outcomes if o.status == "created"),
-            skipped=sum(1 for o in outcomes if o.status == "skipped"),
-            errors=sum(1 for o in outcomes if o.status == "error"),
+            created=_count_status(outcomes, "created"),
+            skipped=_count_status(outcomes, "skipped"),
+            errors=_count_status(outcomes, "error"),
             outcomes=outcomes,
         )
 
@@ -185,6 +319,8 @@ class StudyItemHistoryResponse(BaseModel):
     entry: DictionaryEntryResponse
     card: SrsCardResponse
     created_at: datetime
+    # History never carries the derived flag — it is always false here.
+    is_leech: bool = False
 
     @classmethod
     def from_domain(cls, history: StudyItemHistory) -> StudyItemHistoryResponse:
@@ -205,6 +341,86 @@ class ReviewResponse(BaseModel):
         return cls(
             item=StudyItemResponse.from_domain(result.item),
             review=ReviewLogResponse.from_domain(result.log),
+        )
+
+
+class InsightBucketResponse(BaseModel):
+    total: int
+    items: list[StudyItemResponse]
+
+    @classmethod
+    def from_domain(cls, bucket: InsightBucket, leech_flags: Mapping[int, bool]) -> Self:
+        return cls(
+            total=bucket.total,
+            items=[
+                StudyItemResponse.from_domain(item, is_leech=leech_flags.get(item.id, False)) for item in bucket.items
+            ],
+        )
+
+
+class ExtraStudyResponse(BaseModel):
+    """Both Extra Study tabs for one instant range: `from` inclusive, `to` exclusive."""
+
+    model_config = ConfigDict(populate_by_name=True)
+
+    start: datetime = Field(serialization_alias="from")
+    end: datetime = Field(serialization_alias="to")
+    recent_mistakes: InsightBucketResponse
+    recently_learned: InsightBucketResponse
+
+    @classmethod
+    def from_domain(cls, report: ExtraStudyReport) -> Self:
+        return cls(
+            start=report.start,
+            end=report.end,
+            recent_mistakes=InsightBucketResponse.from_domain(report.recent_mistakes, report.leech_flags),
+            recently_learned=InsightBucketResponse.from_domain(report.recently_learned, report.leech_flags),
+        )
+
+
+class DailyDueResponse(BaseModel):
+    date: date
+    due: int
+
+
+class LearnedPointResponse(BaseModel):
+    date: date
+    count: int
+
+
+class LearnedProgressResponse(BaseModel):
+    total: int
+    points: list[LearnedPointResponse]
+
+
+class StudyOverviewResponse(BaseModel):
+    """The dashboard aggregate; dates are in the learner's local calendar."""
+
+    new_count: int
+    due_count: int
+    due_review_count: int
+    due_learning_count: int
+    item_count: int
+    leech_count: int
+    srs_distribution: dict[str, int]
+    next_seven_days: list[DailyDueResponse]
+    learned: LearnedProgressResponse
+
+    @classmethod
+    def from_domain(cls, overview: StudyOverview) -> Self:
+        return cls(
+            new_count=overview.new_count,
+            due_count=overview.due_count,
+            due_review_count=overview.due_review_count,
+            due_learning_count=overview.due_learning_count,
+            item_count=overview.item_count,
+            leech_count=overview.leech_count,
+            srs_distribution={stage.value: count for stage, count in overview.srs_distribution.items()},
+            next_seven_days=[DailyDueResponse(date=row.date, due=row.due) for row in overview.next_seven_days],
+            learned=LearnedProgressResponse(
+                total=overview.learned.total,
+                points=[LearnedPointResponse(date=point.date, count=point.count) for point in overview.learned.points],
+            ),
         )
 
 
@@ -349,6 +565,62 @@ class SavedReadingTextResponse(BaseModel):
         )
 
 
+class ReadingMatchResponse(BaseModel):
+    before: str  # token slice before the hit, punctuation included, clamped to the article edge
+    hit: str
+    after: str
+
+    @classmethod
+    def from_domain(cls, match: ReadingMatch) -> Self:
+        return cls(before=match.before, hit=match.hit, after=match.after)
+
+
+class ReadingSummaryResponse(BaseModel):
+    id: int
+    format: str
+    topic: str | None
+    topic_generated: bool
+    model: str
+    extra_word_count: int  # of the chosen draft
+    token_count: int  # words + punctuation
+    attempt_count: int  # 1 for rows saved before the correction loop existed
+    created_at: datetime
+    preview: str  # first 48 characters of the concatenated token text
+    match: ReadingMatchResponse | None  # set only when the list is filtered by entry_id
+
+    @classmethod
+    def from_domain(cls, summary: ReadingSummary) -> Self:
+        return cls(
+            id=summary.id,
+            format=summary.format.value,
+            topic=summary.topic,
+            topic_generated=summary.topic_generated,
+            model=summary.model,
+            extra_word_count=summary.extra_word_count,
+            token_count=summary.token_count,
+            attempt_count=summary.attempt_count,
+            created_at=summary.created_at,
+            preview=summary.preview,
+            match=None if summary.match is None else ReadingMatchResponse.from_domain(summary.match),
+        )
+
+
+class ReadingSummaryPageResponse(BaseModel):
+    items: list[ReadingSummaryResponse]
+    total: int  # exact count of the matching set
+    limit: int
+    offset: int
+
+    @classmethod
+    def from_domain(cls, page: ReadingSummaryPage) -> Self:
+        return cls(
+            items=[ReadingSummaryResponse.from_domain(item) for item in page.items],
+            total=page.total,
+            limit=page.limit,
+            offset=page.offset,
+        )
+
+
 class VocabularyWordResponse(BaseModel):
     simplified: str
     hsk_level: int | None
@@ -418,3 +690,48 @@ class AddReadingTopicRequest(BaseModel):
 
 class SetReadingTopicActiveRequest(BaseModel):
     active: bool
+
+
+class HanziHeroConnectRequest(BaseModel):
+    email_username: str = Field(min_length=1, max_length=320)
+    password: str = Field(min_length=1, max_length=1024)
+
+
+class HanziHeroStatusResponse(BaseModel):
+    connected: bool
+    connected_at: datetime | None
+    last_synced_at: datetime | None
+
+    @classmethod
+    def from_domain(cls, status: HanziHeroStatus) -> Self:
+        return cls(
+            connected=status.connected_at is not None,
+            connected_at=status.connected_at,
+            last_synced_at=status.last_synced_at,
+        )
+
+
+class HanziHeroSyncResponse(BaseModel):
+    """A sync run's tallies plus the per-row batch outcomes.
+
+    `already_in_queue` counts rows the batch import skipped as duplicates (an
+    idempotent re-sync), and `unmatched` counts rows no dictionary entry resolved —
+    each carrying candidate readings the learner can inspect.
+    """
+
+    created: int
+    already_in_queue: int
+    unmatched: int
+    last_synced_at: datetime
+    outcomes: list[BatchImportOutcomeResponse]
+
+    @classmethod
+    def from_domain(cls, report: HanziHeroSyncReport) -> Self:
+        outcomes = [BatchImportOutcomeResponse.from_domain(outcome) for outcome in report.outcomes]
+        return cls(
+            created=_count_status(outcomes, "created"),
+            already_in_queue=_count_status(outcomes, "skipped"),
+            unmatched=_count_status(outcomes, "error"),
+            last_synced_at=report.synced_at,
+            outcomes=outcomes,
+        )
