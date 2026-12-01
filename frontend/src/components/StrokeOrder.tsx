@@ -1,11 +1,6 @@
 import { useState } from "react";
 import { useCharacterStrokes } from "../api/queries.ts";
-
-const VIEWBOX_SIZE = 1024;
-// hanzi-writer-data's raw coordinate space has Y increasing upward, with the
-// glyph's top-left at (0, 900) — this transform flips + shifts it into a
-// normal top-down 0..1024 SVG box.
-const RAW_Y_OFFSET = 900;
+import { StrokeGlyph } from "./StrokeGlyph.tsx";
 
 /**
  * Pleco-style stroke order viewer for a single character: full outline shown
@@ -28,23 +23,17 @@ export function StrokeOrder({
 
   return (
     <div className="flex flex-col items-center gap-2">
-      <svg
-        viewBox={`0 0 ${VIEWBOX_SIZE} ${VIEWBOX_SIZE}`}
-        style={{ width: sizePx, height: sizePx }}
+      <StrokeGlyph
+        character={character}
+        strokes={data.strokes}
+        revealed={revealed}
+        sizePx={sizePx}
         className="rounded-lg bg-slate-800/40"
-      >
-        <g transform={`scale(1,-1) translate(0,-${RAW_Y_OFFSET})`}>
-          {data.strokes.map((d, i) => (
-            <path key={`bg-${i}`} d={d} className="fill-slate-400/20" />
-          ))}
-          {data.strokes.slice(0, revealed).map((d, i) => (
-            <path key={`fg-${i}`} d={d} className="fill-accent-500" />
-          ))}
-        </g>
-      </svg>
+      />
 
       <div className="flex items-center gap-2 text-sm">
         <button
+          type="button"
           onClick={() => setRevealed((r) => Math.max(0, r - 1))}
           disabled={revealed === 0}
           className="rounded-md bg-slate-800 px-2.5 py-1 text-slate-300 disabled:opacity-30"
@@ -55,16 +44,25 @@ export function StrokeOrder({
           traço {revealed}/{total}
         </span>
         <button
+          type="button"
           onClick={() => setRevealed((r) => Math.min(total, r + 1))}
           disabled={revealed === total}
           className="rounded-md bg-slate-800 px-2.5 py-1 text-slate-300 disabled:opacity-30"
         >
           Próximo →
         </button>
-        <button onClick={() => setRevealed(0)} className="ml-1 text-xs text-slate-500 hover:text-slate-300">
+        <button
+          type="button"
+          onClick={() => setRevealed(0)}
+          className="ml-1 text-xs text-slate-500 hover:text-slate-300"
+        >
           reiniciar
         </button>
-        <button onClick={() => setRevealed(total)} className="text-xs text-slate-500 hover:text-slate-300">
+        <button
+          type="button"
+          onClick={() => setRevealed(total)}
+          className="text-xs text-slate-500 hover:text-slate-300"
+        >
           mostrar tudo
         </button>
       </div>

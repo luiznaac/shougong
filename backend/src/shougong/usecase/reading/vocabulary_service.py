@@ -10,9 +10,9 @@ from __future__ import annotations
 from collections import Counter
 from collections.abc import Iterable, Sequence
 
-from shougong.usecase.commons.logging import get_logger
 from shougong.usecase.dictionary.gateway import IDictionaryRepository
 from shougong.usecase.dictionary.model import DictionaryEntry
+from shougong.usecase.insights.telemetry import InsightsTelemetry
 from shougong.usecase.reading.proficiency import estimate_proficiency
 from shougong.usecase.reading.vocabulary import (
     QUALIFIER_FLOOR,
@@ -24,23 +24,24 @@ from shougong.usecase.reading.vocabulary import (
 )
 from shougong.usecase.study.gateway import IStudyItemRepository
 
-_log = get_logger(__name__)
-
 
 class VocabularyOverviewService:
     def __init__(
         self,
         study_repository: IStudyItemRepository,
         dictionary_repository: IDictionaryRepository,
+        telemetry: InsightsTelemetry,
     ) -> None:
         self._study = study_repository
         self._dictionary = dictionary_repository
+        self._telemetry = telemetry
 
     async def list(self) -> list[VocabularyWord]:
         return [_word_for(entry) for entry in _distinct(await self._study.list_known_entries())]
 
     async def summary(self) -> VocabularySummary:
-        total_by_level = hsk_level_stats(await self._dictionary.hsk_words()).total_by_level
+        stats = hsk_level_stats(await self._dictionary.hsk_words())
+        total_by_level = await self._dictionary.official_level_totals() or stats.total_by_level
         words = [_word_for(entry) for entry in _distinct(await self._study.list_known_entries())]
 
         by_category: Counter[str] = Counter()
@@ -49,7 +50,7 @@ class VocabularyOverviewService:
         by_level = Counter(str(w.hsk_level) if w.hsk_level is not None else "none" for w in words)
         known_by_level = Counter(w.hsk_level for w in words if w.hsk_level is not None)
 
-        _log.info("vocabulary.overview", known=len(words))
+        self._telemetry.record_known_words(len(words))
         return VocabularySummary(
             total=len(words),
             categorised=sum(1 for w in words if w.hsk_level is not None),

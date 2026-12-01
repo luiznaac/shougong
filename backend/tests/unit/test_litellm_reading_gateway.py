@@ -3,15 +3,17 @@
 from __future__ import annotations
 
 import json
+import time
 from typing import Any
 
 import httpx
 import pytest
 from pytest_httpserver import HTTPServer
+from werkzeug.wrappers import Request, Response
 
 from shougong.gateway.reading.litellm_reading_gateway import LiteLlmReadingGateway
 from shougong.usecase.reading.gateway import RejectedDraft
-from shougong.usecase.reading.model import ReadingFormat, ReadingGenerationError
+from shougong.usecase.reading.model import ReadingFailureCode, ReadingFormat, ReadingGenerationError
 from shougong.usecase.reading.proficiency import BudgetAudience
 from shougong.usecase.reading.working_set import WorkingSet
 
@@ -38,6 +40,11 @@ def _last_request_json(httpserver: HTTPServer) -> dict[str, Any]:
     return body
 
 
+def _slow_tool_call_response(_: Request) -> Response:
+    time.sleep(0.5)
+    return Response(json.dumps(_TOOL_CALL_RESPONSE), content_type="application/json")
+
+
 async def test_list_models_returns_the_proxy_model_ids_sorted(httpserver: HTTPServer) -> None:
     httpserver.expect_request("/models", method="GET").respond_with_json(
         {"data": [{"id": "claude-sonnet-4-5"}, {"id": "claude-haiku-4-5"}]}
@@ -52,13 +59,26 @@ async def test_list_models_returns_the_proxy_model_ids_sorted(httpserver: HTTPSe
     assert request.headers["Authorization"] == "Bearer sk-test"
 
 
-async def test_list_models_wraps_an_http_error_in_a_domain_error(httpserver: HTTPServer) -> None:
+async def test_list_models_wraps_an_http_error_in_a_bounded_domain_error(httpserver: HTTPServer) -> None:
     httpserver.expect_request("/models", method="GET").respond_with_data(status=500)
 
     async with httpx.AsyncClient() as client:
         gateway = LiteLlmReadingGateway(client, httpserver.url_for("/"), "sk-test")
-        with pytest.raises(ReadingGenerationError):
+        with pytest.raises(ReadingGenerationError) as caught:
             await gateway.list_models()
+
+    assert caught.value.code is ReadingFailureCode.GATEWAY_HTTP_ERROR
+
+
+async def test_list_models_classifies_a_malformed_body_as_other(httpserver: HTTPServer) -> None:
+    httpserver.expect_request("/models", method="GET").respond_with_json({"models": []})
+
+    async with httpx.AsyncClient() as client:
+        gateway = LiteLlmReadingGateway(client, httpserver.url_for("/"), "sk-test")
+        with pytest.raises(ReadingGenerationError) as caught:
+            await gateway.list_models()
+
+    assert caught.value.code is ReadingFailureCode.OTHER
 
 
 async def test_generate_extracts_text_from_the_tool_call(httpserver: HTTPServer) -> None:
@@ -297,12 +317,117 @@ async def test_generate_defaults_the_topic_when_none_given(httpserver: HTTPServe
     assert user_payload["topic"] == "free choice, something everyday"
 
 
-async def test_generate_wraps_a_malformed_response_in_a_domain_error(httpserver: HTTPServer) -> None:
-    httpserver.expect_request("/chat/completions", method="POST").respond_with_json({"choices": []})
+async def test_generate_asks_for_reduced_reasoning_with_headroom_for_the_tool_call(httpserver: HTTPServer) -> None:
+    # Reasoning tokens count against max_tokens. A reasoning model left on its
+    # default effort spent the whole budget thinking and never called the tool
+    # (finish_reason=length), which surfaced as "'tool_calls'".
+    httpserver.expect_request("/chat/completions", method="POST").respond_with_json(_TOOL_CALL_RESPONSE)
 
     async with httpx.AsyncClient() as client:
         gateway = LiteLlmReadingGateway(client, httpserver.url_for("/"), "sk-test")
-        with pytest.raises(ReadingGenerationError):
+        await gateway.generate(
+            working_set=_EMPTY_WS,
+            text_format=ReadingFormat.SENTENCES,
+            max_extra_words=2,
+            model="cascade-mechanical-leader",
+            topic=None,
+            budget_audience=BudgetAudience.INTERMEDIATE,
+        )
+
+    sent = _last_request_json(httpserver)
+    assert sent["reasoning_effort"] == "low"
+    assert sent["max_tokens"] >= 8000
+
+
+async def test_generate_uses_the_configured_reasoning_and_ceiling(httpserver: HTTPServer) -> None:
+    httpserver.expect_request("/chat/completions", method="POST").respond_with_json(_TOOL_CALL_RESPONSE)
+
+    async with httpx.AsyncClient() as client:
+        gateway = LiteLlmReadingGateway(
+            client,
+            httpserver.url_for("/"),
+            "sk-test",
+            reasoning_effort="high",
+            max_output_tokens=32000,
+        )
+        await gateway.generate(
+            working_set=_EMPTY_WS,
+            text_format=ReadingFormat.SENTENCES,
+            max_extra_words=2,
+            model="cascade-mechanical-leader",
+            topic=None,
+            budget_audience=BudgetAudience.INTERMEDIATE,
+        )
+
+    sent = _last_request_json(httpserver)
+    assert sent["reasoning_effort"] == "high"
+    assert sent["max_tokens"] == 32000
+
+
+async def test_generate_explains_a_response_truncated_before_the_tool_call(httpserver: HTTPServer) -> None:
+    httpserver.expect_request("/chat/completions", method="POST").respond_with_json(
+        {
+            "choices": [
+                {
+                    "message": {"role": "assistant", "content": "", "reasoning_content": "还在想……"},
+                    "finish_reason": "length",
+                }
+            ],
+            "usage": {},
+        }
+    )
+
+    async with httpx.AsyncClient() as client:
+        gateway = LiteLlmReadingGateway(client, httpserver.url_for("/"), "sk-test")
+        with pytest.raises(ReadingGenerationError) as caught:
+            await gateway.generate(
+                working_set=_EMPTY_WS,
+                text_format=ReadingFormat.SENTENCES,
+                max_extra_words=2,
+                model="cascade-mechanical-leader",
+                topic=None,
+                budget_audience=BudgetAudience.INTERMEDIATE,
+            )
+
+    assert caught.value.code is ReadingFailureCode.NO_TOOL_CALL
+    assert str(caught.value) == "ai gateway returned no tool call"
+
+
+async def test_generate_explains_a_truncated_tool_call(httpserver: HTTPServer) -> None:
+    httpserver.expect_request("/chat/completions", method="POST").respond_with_json(
+        {
+            "choices": [
+                {
+                    "message": {"tool_calls": [{"function": {"arguments": '{"text": "我是学'}}]},
+                    "finish_reason": "length",
+                }
+            ],
+            "usage": {},
+        }
+    )
+
+    async with httpx.AsyncClient() as client:
+        gateway = LiteLlmReadingGateway(client, httpserver.url_for("/"), "sk-test")
+        with pytest.raises(ReadingGenerationError) as caught:
+            await gateway.generate(
+                working_set=_EMPTY_WS,
+                text_format=ReadingFormat.SENTENCES,
+                max_extra_words=2,
+                model="cascade-mechanical-leader",
+                topic=None,
+                budget_audience=BudgetAudience.INTERMEDIATE,
+            )
+
+    assert caught.value.code is ReadingFailureCode.MALFORMED_TOOL_CALL
+    assert str(caught.value) == "ai gateway returned a malformed tool call"
+
+
+async def test_generate_wraps_a_malformed_response_in_an_other_coded_error(httpserver: HTTPServer) -> None:
+    httpserver.expect_request("/chat/completions", method="POST").respond_with_json([])
+
+    async with httpx.AsyncClient() as client:
+        gateway = LiteLlmReadingGateway(client, httpserver.url_for("/"), "sk-test")
+        with pytest.raises(ReadingGenerationError) as caught:
             await gateway.generate(
                 working_set=_EMPTY_WS,
                 text_format=ReadingFormat.PARAGRAPH,
@@ -312,13 +437,15 @@ async def test_generate_wraps_a_malformed_response_in_a_domain_error(httpserver:
                 budget_audience=BudgetAudience.INTERMEDIATE,
             )
 
+    assert caught.value.code is ReadingFailureCode.OTHER
 
-async def test_generate_wraps_an_http_error_in_a_domain_error(httpserver: HTTPServer) -> None:
+
+async def test_generate_wraps_an_http_error_in_a_bounded_domain_error(httpserver: HTTPServer) -> None:
     httpserver.expect_request("/chat/completions", method="POST").respond_with_data(status=500)
 
     async with httpx.AsyncClient() as client:
         gateway = LiteLlmReadingGateway(client, httpserver.url_for("/"), "sk-test")
-        with pytest.raises(ReadingGenerationError):
+        with pytest.raises(ReadingGenerationError) as caught:
             await gateway.generate(
                 working_set=_EMPTY_WS,
                 text_format=ReadingFormat.PARAGRAPH,
@@ -327,3 +454,161 @@ async def test_generate_wraps_an_http_error_in_a_domain_error(httpserver: HTTPSe
                 topic=None,
                 budget_audience=BudgetAudience.INTERMEDIATE,
             )
+
+    assert caught.value.code is ReadingFailureCode.GATEWAY_HTTP_ERROR
+    assert str(caught.value) == "ai gateway returned HTTP 500"
+
+
+async def test_generate_classifies_a_rate_limited_response(httpserver: HTTPServer) -> None:
+    httpserver.expect_request("/chat/completions", method="POST").respond_with_data(status=429)
+
+    async with httpx.AsyncClient() as client:
+        gateway = LiteLlmReadingGateway(client, httpserver.url_for("/"), "sk-test")
+        with pytest.raises(ReadingGenerationError) as caught:
+            await gateway.generate(
+                working_set=_EMPTY_WS,
+                text_format=ReadingFormat.PARAGRAPH,
+                max_extra_words=2,
+                model="claude-haiku-4-5-20251001",
+                topic=None,
+                budget_audience=BudgetAudience.INTERMEDIATE,
+            )
+
+    assert caught.value.code is ReadingFailureCode.GATEWAY_RATE_LIMITED
+
+
+async def test_an_upstream_body_never_reaches_the_exception_message(httpserver: HTTPServer) -> None:
+    httpserver.expect_request("/chat/completions", method="POST").respond_with_data(
+        "upstream echo: 秘密的提示词", status=500
+    )
+
+    async with httpx.AsyncClient() as client:
+        gateway = LiteLlmReadingGateway(client, httpserver.url_for("/"), "sk-test")
+        with pytest.raises(ReadingGenerationError) as caught:
+            await gateway.generate(
+                working_set=_EMPTY_WS,
+                text_format=ReadingFormat.PARAGRAPH,
+                max_extra_words=2,
+                model="claude-haiku-4-5-20251001",
+                topic=None,
+                budget_audience=BudgetAudience.INTERMEDIATE,
+            )
+
+    assert "秘密" not in str(caught.value)
+    assert "upstream echo" not in str(caught.value)
+
+
+async def test_generate_classifies_an_empty_reading_text(httpserver: HTTPServer) -> None:
+    httpserver.expect_request("/chat/completions", method="POST").respond_with_json(
+        {"choices": [{"message": {"tool_calls": [{"function": {"arguments": '{"text": "  "}'}}]}}], "usage": {}}
+    )
+
+    async with httpx.AsyncClient() as client:
+        gateway = LiteLlmReadingGateway(client, httpserver.url_for("/"), "sk-test")
+        with pytest.raises(ReadingGenerationError) as caught:
+            await gateway.generate(
+                working_set=_EMPTY_WS,
+                text_format=ReadingFormat.PARAGRAPH,
+                max_extra_words=2,
+                model="claude-haiku-4-5-20251001",
+                topic=None,
+                budget_audience=BudgetAudience.INTERMEDIATE,
+            )
+
+    assert caught.value.code is ReadingFailureCode.EMPTY_TEXT
+
+
+async def test_generate_classifies_a_transport_error_as_unreachable() -> None:
+    def unreachable(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("connection refused", request=request)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(unreachable)) as client:
+        gateway = LiteLlmReadingGateway(client, "http://proxy.test", "sk-test")
+        with pytest.raises(ReadingGenerationError) as caught:
+            await gateway.generate(
+                working_set=_EMPTY_WS,
+                text_format=ReadingFormat.PARAGRAPH,
+                max_extra_words=2,
+                model="claude-haiku-4-5-20251001",
+                topic=None,
+                budget_audience=BudgetAudience.INTERMEDIATE,
+            )
+
+    assert caught.value.code is ReadingFailureCode.GATEWAY_UNREACHABLE
+
+
+async def test_generate_honours_the_generation_timeout(httpserver: HTTPServer) -> None:
+    httpserver.expect_request("/chat/completions", method="POST").respond_with_handler(_slow_tool_call_response)
+
+    async with httpx.AsyncClient() as client:
+        gateway = LiteLlmReadingGateway(client, httpserver.url_for("/"), "sk-test", generation_timeout=0.05)
+        with pytest.raises(ReadingGenerationError) as caught:
+            await gateway.generate(
+                working_set=_EMPTY_WS,
+                text_format=ReadingFormat.PARAGRAPH,
+                max_extra_words=2,
+                model="claude-haiku-4-5-20251001",
+                topic=None,
+                budget_audience=BudgetAudience.INTERMEDIATE,
+            )
+
+    assert caught.value.code is ReadingFailureCode.TIMEOUT
+    assert str(caught.value) == "ai gateway request timed out"
+
+
+# --- model label cache -----------------------------------------------------
+
+
+async def test_the_model_label_is_other_until_the_list_is_warmed(httpserver: HTTPServer) -> None:
+    httpserver.expect_request("/models", method="GET").respond_with_json({"data": [{"id": "claude-haiku-4-5"}]})
+
+    async with httpx.AsyncClient() as client:
+        gateway = LiteLlmReadingGateway(client, httpserver.url_for("/"), "sk-test")
+
+        assert gateway.model_label("claude-haiku-4-5") == "_OTHER"
+        await gateway.list_models()
+        assert gateway.model_label("claude-haiku-4-5") == "claude-haiku-4-5"
+        assert gateway.model_label("caller-supplied-nonsense") == "_OTHER"
+
+
+async def test_list_models_serves_the_cache_inside_the_five_minute_floor(httpserver: HTTPServer) -> None:
+    httpserver.expect_request("/models", method="GET").respond_with_json({"data": [{"id": "claude-haiku-4-5"}]})
+
+    async with httpx.AsyncClient() as client:
+        gateway = LiteLlmReadingGateway(client, httpserver.url_for("/"), "sk-test")
+        first = await gateway.list_models()
+        second = await gateway.list_models()
+
+    assert first == second == ("claude-haiku-4-5",)
+    model_calls = [request for request, _ in httpserver.log if request.path == "/models"]
+    assert len(model_calls) == 1
+
+
+async def test_generation_never_requests_or_blocks_on_the_model_list(httpserver: HTTPServer) -> None:
+    httpserver.expect_request("/chat/completions", method="POST").respond_with_json(_TOOL_CALL_RESPONSE)
+
+    async with httpx.AsyncClient() as client:
+        gateway = LiteLlmReadingGateway(client, httpserver.url_for("/"), "sk-test")
+        await gateway.generate(
+            working_set=_EMPTY_WS,
+            text_format=ReadingFormat.PARAGRAPH,
+            max_extra_words=2,
+            model="claude-haiku-4-5",
+            topic=None,
+            budget_audience=BudgetAudience.INTERMEDIATE,
+        )
+
+    assert [request.path for request, _ in httpserver.log] == ["/chat/completions"]
+    assert gateway.model_label("claude-haiku-4-5") == "_OTHER"
+
+
+async def test_an_unreachable_proxy_degrades_the_label_to_other() -> None:
+    def unreachable(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("connection refused", request=request)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(unreachable)) as client:
+        gateway = LiteLlmReadingGateway(client, "http://proxy.test", "sk-test")
+        with pytest.raises(ReadingGenerationError):
+            await gateway.list_models()
+
+        assert gateway.model_label("claude-haiku-4-5") == "_OTHER"

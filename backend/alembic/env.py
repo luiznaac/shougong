@@ -16,21 +16,28 @@ from sqlalchemy.ext.asyncio import async_engine_from_config
 # new one whenever a new persistence/<feature>/entity.py is added.
 from shougong.persistence.configuration.base import Base
 from shougong.persistence.dictionary.entity import DictionaryEntryEntity  # noqa: F401
+from shougong.persistence.hanzihero.entity import HanziHeroConnectionEntity  # noqa: F401
 from shougong.persistence.reading.entity import ReadingTextEntity  # noqa: F401
 from shougong.persistence.reading.topic_entity import ReadingTopicEntity  # noqa: F401
 from shougong.persistence.reading.word_usage_entity import ReadingWordUsageEntity  # noqa: F401
 from shougong.persistence.strokes.entity import CharacterStrokesEntity  # noqa: F401
-from shougong.persistence.study.entity import ReviewLogEntity, StudyItemEntity  # noqa: F401
+from shougong.persistence.study.entity import (  # noqa: F401
+    ReviewLogEntity,
+    StudyItemEntity,
+    StudyItemPriorityEntity,
+)
 from shougong.persistence.study_item_history.entity import StudyItemHistoryEntity  # noqa: F401
 
 # this is the Alembic Config object, which provides
 # access to the values within the .ini file in use.
 config = context.config
 
-# Interpret the config file for Python logging.
-# This line sets up loggers basically.
+# Interpret the config file for Python logging. Keep the app's already-configured
+# loggers alive: the default (`disable_existing_loggers=True`) disables every
+# logger created before this runs, which strands telemetry when a migration runs
+# in-process (tests, `poe migrate`).
 if config.config_file_name is not None:
-    fileConfig(config.config_file_name)
+    fileConfig(config.config_file_name, disable_existing_loggers=False)
 
 target_metadata = Base.metadata
 
