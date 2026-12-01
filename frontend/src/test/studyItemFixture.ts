@@ -14,6 +14,7 @@ export function studyItem(
       definitions: ["estudar"],
       hsk_level: 1,
       pos_tags: [],
+      handwriting_level: 2,
     },
     card: {
       state: "review",
@@ -26,6 +27,7 @@ export function studyItem(
     created_at: "2026-10-01T12:00:00Z",
     priority_position: null,
     is_leech: false,
+    character_writing_levels: { 學: 2 },
     ...rest,
   };
 }

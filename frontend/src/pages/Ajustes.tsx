@@ -1,28 +1,17 @@
+import { HanziHeroPanel } from "../components/HanziHeroPanel.tsx";
 import { PageHeader } from "../components/PageHeader.tsx";
 import { Panel } from "../components/Panel.tsx";
-import {
-  TOLERANCE_PRESETS,
-  allowedMistakes,
-  useHandwritingEnabled,
-  useHandwritingTolerance,
-} from "../lib/localSettings.ts";
-
-const SAMPLE_STROKES = 6;
-
-function mistakeCopy(allowed: number): string {
-  const noun = allowed === 1 ? "erro permitido" : "erros permitidos";
-  return `${allowed} ${noun} em um caractere de ${SAMPLE_STROKES} traços.`;
-}
+import { useAutoReveal, useHandwritingEnabled } from "../lib/localSettings.ts";
 
 /**
  * Ajustes: the per-browser handwriting preferences, composed from the shared
- * header and panel. The toggle and tolerance persist locally through
+ * header and panel. Both toggles persist locally through
  * `lib/localSettings.ts`, so a reload keeps them and the quiz reads the same
  * values. No server involvement.
  */
 export function Ajustes() {
   const [enabled, setEnabled] = useHandwritingEnabled();
-  const [tolerancePercent, setTolerancePercent] = useHandwritingTolerance();
+  const [autoReveal, setAutoReveal] = useAutoReveal();
 
   return (
     <div className="space-y-6">
@@ -49,37 +38,27 @@ export function Ajustes() {
             />
           </div>
 
-          <div>
-            <label htmlFor="handwriting-tolerance" className="text-sm font-medium text-slate-200">
-              Tolerância de erros
-            </label>
-            <select
-              id="handwriting-tolerance"
-              value={tolerancePercent}
-              onChange={(event) => setTolerancePercent(Number(event.target.value))}
-              disabled={!enabled}
-              className="mt-1 block w-full rounded-lg border border-white/10 bg-slate-800 px-3 py-2 text-sm text-slate-100 disabled:opacity-50"
-            >
-              {TOLERANCE_PRESETS.map((preset) => (
-                <option key={preset} value={preset}>
-                  {preset === 0 ? "Sem tolerância (0%)" : `${preset}%`}
-                </option>
-              ))}
-            </select>
-            {enabled ? (
-              <>
-                <p className="mt-1 text-xs text-slate-500">
-                  {mistakeCopy(allowedMistakes(SAMPLE_STROKES, tolerancePercent))}
-                </p>
-                <p className="mt-1 text-xs text-slate-500">
-                  A tolerância cresce com o número de traços.
-                </p>
-              </>
-            ) : (
+          {!enabled && (
+            <p className="text-xs text-slate-500">A checagem está desligada neste navegador.</p>
+          )}
+
+          <div className="flex items-start justify-between gap-4">
+            <div className="min-w-0">
+              <label htmlFor="auto-reveal-enabled" className="text-sm font-medium text-slate-200">
+                Revelar automaticamente
+              </label>
               <p className="mt-1 text-xs text-slate-500">
-                A checagem está desligada neste navegador.
+                Terminado o último caractere, a comparação aparece sozinha. Desligado, você toca em
+                “Revelar” para ver o modelo.
               </p>
-            )}
+            </div>
+            <input
+              id="auto-reveal-enabled"
+              type="checkbox"
+              checked={autoReveal}
+              onChange={(event) => setAutoReveal(event.target.checked)}
+              className="mt-1 h-5 w-5 shrink-0 accent-accent-500"
+            />
           </div>
 
           <p className="text-xs text-slate-500">
@@ -88,6 +67,8 @@ export function Ajustes() {
           </p>
         </div>
       </Panel>
+
+      <HanziHeroPanel />
     </div>
   );
 }

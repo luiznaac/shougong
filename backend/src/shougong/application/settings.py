@@ -57,6 +57,12 @@ class AiGatewayConfig(BaseModel):
     generation_timeout_seconds: float = Field(default=300.0, gt=0)
 
 
+class HanziHeroConfig(BaseModel):
+    # The HanziHero deployment the sync logs in to. Overridden in tests to point
+    # at a local fake server.
+    base_url: str = "https://hanzihero.com"
+
+
 class GatewaysConfig(BaseModel):
     app: AppGatewayConfig = Field(default_factory=AppGatewayConfig)
     ai: AiGatewayConfig = Field(default_factory=AiGatewayConfig)
@@ -97,14 +103,26 @@ class Settings(BaseSettings):
     # On startup, download CC-CEDICT and fill `dictionary_entry` if it is empty.
     dictionary_autoload: bool = True
 
-    # On startup, after the dictionary is populated, download the HSK dataset once
-    # and stamp `hsk_level` + `pos_tags` onto `dictionary_entry`. Idempotent — a
-    # no-op once done. Off in tests that don't want the fetch.
+    # On startup, after the dictionary is populated, download the official HSK
+    # 3.0 word list, the community dataset and the handwriting character list
+    # once, then stamp the official vocabulary level, community POS tags,
+    # character writing levels and derived handwriting levels. Versioned — a
+    # no-op once the stored enrichment version matches the code's. Off in tests
+    # that don't want the fetch.
     hsk_enrich_autoload: bool = True
 
-    # The HSK 3.0 word list (drkameleon/complete-hsk-vocabulary). Overridden in
-    # tests to point somewhere unreachable so nothing downloads.
+    # The official HSK 3.0 word list (ivankra/hsk30) — the vocabulary-level source.
+    # Overridden in tests to point somewhere unreachable so nothing downloads.
+    official_hsk_url: str = "https://raw.githubusercontent.com/ivankra/hsk30/master/hsk30.csv"
+
+    # The community HSK dataset (drkameleon/complete-hsk-vocabulary) — the POS-tag
+    # source, joined by simplified form. Overridden in tests to point nowhere.
     hsk_dataset_url: str = "https://raw.githubusercontent.com/drkameleon/complete-hsk-vocabulary/main/complete.min.json"
+
+    # The official HSK 3.0 handwriting character list (ivankra/hsk30), the
+    # character-level source of the derived handwriting level. Overridden in
+    # tests to point somewhere unreachable so nothing downloads.
+    hsk_character_dataset_url: str = "https://raw.githubusercontent.com/ivankra/hsk30/master/hsk30-chars.csv"
 
     # IANA timezone whose midnight is the SRS "day boundary": a day's cards all
     # become due at once (local midnight) rather than through the day.
@@ -112,6 +130,7 @@ class Settings(BaseSettings):
 
     mysql: MySqlConfig = Field(default_factory=MySqlConfig)
     gateways: GatewaysConfig = Field(default_factory=GatewaysConfig)
+    hanzihero: HanziHeroConfig = Field(default_factory=HanziHeroConfig)
 
     @model_validator(mode="after")
     def _apply_dev_port_block(self) -> Self:

@@ -1,9 +1,7 @@
 import { useCallback, useState } from "react";
 
 const ENABLED_KEY = "shougong.handwriting.enabled";
-const TOLERANCE_KEY = "shougong.handwriting.tolerancePercent";
-
-export const TOLERANCE_PRESETS = [0, 10, 20, 30, 40, 50] as const;
+const AUTO_REVEAL_KEY = "shougong.handwriting.autoReveal";
 
 function readBool(key: string, fallback: boolean): boolean {
   try {
@@ -14,17 +12,17 @@ function readBool(key: string, fallback: boolean): boolean {
   }
 }
 
-function readNumber(key: string, fallback: number): number {
-  try {
-    const raw = localStorage.getItem(key);
-    if (raw === null) return fallback;
-    const parsed = JSON.parse(raw) as number;
-    return TOLERANCE_PRESETS.includes(parsed as (typeof TOLERANCE_PRESETS)[number])
-      ? parsed
-      : fallback;
-  } catch {
-    return fallback;
-  }
+/** One per-browser boolean preference persisted under a localStorage key. */
+function useLocalBool(key: string, fallback: boolean): [boolean, (v: boolean) => void] {
+  const [value, setValue] = useState(() => readBool(key, fallback));
+  const set = useCallback(
+    (v: boolean) => {
+      localStorage.setItem(key, JSON.stringify(v));
+      setValue(v);
+    },
+    [key],
+  );
+  return [value, set];
 }
 
 /**
@@ -34,28 +32,15 @@ function readNumber(key: string, fallback: number): number {
  * devices on purpose — each browser keeps its own setting.
  */
 export function useHandwritingEnabled(): [boolean, (v: boolean) => void] {
-  const [value, setValue] = useState(() => readBool(ENABLED_KEY, false));
-  const set = useCallback((v: boolean) => {
-    localStorage.setItem(ENABLED_KEY, JSON.stringify(v));
-    setValue(v);
-  }, []);
-  return [value, set];
-}
-
-export function useHandwritingTolerance(): [number, (v: number) => void] {
-  const [value, setValue] = useState(() => readNumber(TOLERANCE_KEY, 0));
-  const set = useCallback((v: number) => {
-    localStorage.setItem(TOLERANCE_KEY, JSON.stringify(v));
-    setValue(v);
-  }, []);
-  return [value, set];
+  return useLocalBool(ENABLED_KEY, false);
 }
 
 /**
- * A fixed mistake count doesn't scale: 2 mistakes on a 3-stroke character is
- * too lenient, but on a 10+ stroke one it's reasonable. Scale by the
- * character's own stroke count instead.
+ * Per-browser preference: whether finishing the last character of the
+ * handwriting self-check reveals the whole-word comparison automatically. On by
+ * default; off leaves the final reveal to the learner's "Revelar" tap. Like the
+ * handwriting toggle, it is not synced across devices.
  */
-export function allowedMistakes(strokeCount: number, tolerancePercent: number): number {
-  return Math.floor((strokeCount * tolerancePercent) / 100);
+export function useAutoReveal(): [boolean, (v: boolean) => void] {
+  return useLocalBool(AUTO_REVEAL_KEY, true);
 }

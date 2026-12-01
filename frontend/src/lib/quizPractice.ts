@@ -2,19 +2,33 @@ import type { SrsRating } from "../api/types.ts";
 
 export type QuizMode = "lesson" | "review";
 
-export type QuizPhase = "info" | "prompt" | "revealed";
+export type QuizPhase = "info" | "prompt" | "peek" | "revealed";
 
 /** The question strip's copy for the current phase. */
 export const QUESTION_LABEL: Record<QuizPhase, string> = {
   info: "Estude o item",
   prompt: "Escreva o caractere à mão",
-  revealed: "Você acertou a escrita?",
+  peek: "Compare este caractere com o modelo",
+  revealed: "Compare seu traço com o modelo",
 };
+
+/**
+ * The phase copy the runner shows. The compare prompt belongs to the handwriting
+ * self-check: with handwriting off the reveal is still the flip-card answer, so
+ * it keeps asking whether the learner got the writing right.
+ */
+export function questionLabel(phase: QuizPhase, handwritingEnabled: boolean): string {
+  if (!handwritingEnabled && (phase === "peek" || phase === "revealed")) {
+    return "Você acertou a escrita?";
+  }
+  return QUESTION_LABEL[phase];
+}
 
 /** The advance button's label for the current phase. */
 export const NEXT_LABEL: Record<QuizPhase, string> = {
   info: "Continuar",
   prompt: "Revelar",
+  peek: "Continuar",
   revealed: "Próximo",
 };
 

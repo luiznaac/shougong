@@ -9,21 +9,35 @@ stroke cache.
 
 from __future__ import annotations
 
+from collections.abc import Iterator
 from datetime import UTC, datetime
 from itertools import pairwise
+from typing import Any
 
 import pytest
 
-from shougong.acceptance.fixture import DETAIL_WORD, AcceptanceFixture, StudyItemRow, build_fixture
+from shougong.acceptance.fixture import (
+    DETAIL_WORD,
+    AcceptanceFixture,
+    SeedOutcome,
+    StudyItemRow,
+    _log_outcome,
+    build_fixture,
+)
+from shougong.application.telemetry import Telemetry, build_telemetry
+from shougong.usecase.commons.logging import configure_logging
+from shougong.usecase.dictionary.model import derive_handwriting_level
 from shougong.usecase.insights.model import GradeWindow, ReviewGrade
 from shougong.usecase.insights.policy import WINDOW_SIZE, is_leech
 from shougong.usecase.reading.model import ReadingFormat, ReadingWord
 from shougong.usecase.srs.model import SrsState
+from tests.fixtures import build_test_settings, log_records
 
 _NOW = datetime(2026, 6, 1, 12, tzinfo=UTC)
 _ITEM_PAGE_SIZE = 24
 _RELATED_PAGE_SIZE = 8
-_HSK_BUCKETS: set[int | None] = {*range(1, 10), None}
+# Both levels stay within 1-6 plus the 7-9 band (stored as 7) and the unknown bucket.
+_LEVEL_BUCKETS: set[int | None] = {*range(1, 8), None}
 
 
 @pytest.fixture(scope="module")
@@ -43,8 +57,22 @@ def test_fixture_exceeds_one_item_page(fixture: AcceptanceFixture) -> None:
     assert len(fixture.study_items) > _ITEM_PAGE_SIZE
 
 
-def test_fixture_covers_every_hsk_bucket(fixture: AcceptanceFixture) -> None:
-    assert {row.entry.hsk_level for row in fixture.study_items} == _HSK_BUCKETS
+def test_fixture_covers_every_vocabulary_bucket(fixture: AcceptanceFixture) -> None:
+    assert {row.entry.hsk_level for row in fixture.study_items} == _LEVEL_BUCKETS
+
+
+def test_fixture_covers_every_handwriting_bucket(fixture: AcceptanceFixture) -> None:
+    assert {row.entry.handwriting_level for row in fixture.study_items} == _LEVEL_BUCKETS
+
+
+def test_fixture_includes_words_whose_two_levels_differ(fixture: AcceptanceFixture) -> None:
+    assert any(row.entry.hsk_level != row.entry.handwriting_level for row in fixture.study_items)
+
+
+def test_every_study_item_handwriting_level_is_derived_from_its_characters(fixture: AcceptanceFixture) -> None:
+    character_levels = {row.character: row.writing_level for row in fixture.characters}
+    for row in fixture.study_items:
+        assert derive_handwriting_level(row.entry.simplified, character_levels) == row.entry.handwriting_level
 
 
 def test_fixture_covers_every_srs_state(fixture: AcceptanceFixture) -> None:
@@ -98,6 +126,16 @@ def test_due_dates_span_past_and_future(fixture: AcceptanceFixture) -> None:
 
 def _detail_item(fixture: AcceptanceFixture) -> StudyItemRow:
     return next(row for row in fixture.study_items if row.entry.simplified == DETAIL_WORD)
+
+
+def test_the_detail_family_carries_both_hsk_levels(fixture: AcceptanceFixture) -> None:
+    detail = _detail_item(fixture).entry
+    character_levels = {row.character: row.writing_level for row in fixture.characters}
+
+    assert detail.hsk_level == 1
+    assert detail.handwriting_level == 2
+    assert set(detail.simplified) <= set(character_levels)
+    assert max(character_levels[character] for character in detail.simplified) == detail.handwriting_level
 
 
 def _related_entries(fixture: AcceptanceFixture) -> list[str]:
@@ -196,3 +234,47 @@ def test_strokes_cover_every_character_of_the_detail_word(fixture: AcceptanceFix
 
     assert set(detail) <= cached
     assert all(row.strokes for row in fixture.strokes)
+
+
+@pytest.fixture
+def telemetry() -> Iterator[Telemetry]:
+    instance = build_telemetry(build_test_settings())
+    configure_logging("INFO", json=True)
+    instance.install_log_bridge()
+    try:
+        yield instance
+    finally:
+        instance.shutdown()
+
+
+def _emitted(telemetry: Telemetry) -> list[Any]:
+    return [item.log_record for item in log_records(telemetry)]
+
+
+def test_the_cli_logs_one_seed_finished_record(telemetry: Telemetry) -> None:
+    _log_outcome(
+        SeedOutcome(seeded=True, existing_entries=0, dictionary_entries=12, study_items=7, readings=3, strokes=4)
+    )
+
+    records = _emitted(telemetry)
+    assert len(records) == 1
+    assert records[0].body == "acceptance.seed_finished"
+    assert records[0].severity_text == "INFO"
+    assert records[0].attributes == {
+        "acceptance.dictionary_entries": 12,
+        "acceptance.study_items": 7,
+        "acceptance.reading_texts": 3,
+        "acceptance.strokes": 4,
+    }
+
+
+def test_the_cli_logs_one_seed_skipped_record(telemetry: Telemetry) -> None:
+    _log_outcome(
+        SeedOutcome(seeded=False, existing_entries=9, dictionary_entries=0, study_items=0, readings=0, strokes=0)
+    )
+
+    records = _emitted(telemetry)
+    assert len(records) == 1
+    assert records[0].body == "acceptance.seed_skipped"
+    assert records[0].severity_text == "INFO"
+    assert records[0].attributes == {"acceptance.existing": 9}

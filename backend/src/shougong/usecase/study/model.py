@@ -7,12 +7,17 @@ copying its fields.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime
 from enum import StrEnum
 
 from shougong.usecase.dictionary.model import DictionaryEntry
 from shougong.usecase.srs.model import SrsCard, SrsReviewLog, SrsState
+
+# The largest row count one batch import accepts; the HanziHero sync chunks its
+# rows to this ceiling so it never exceeds the manual import's limit.
+BATCH_IMPORT_LIMIT = 1000
 
 
 @dataclass(frozen=True, slots=True)
@@ -23,6 +28,17 @@ class StudyItem:
     created_at: datetime
     # Opaque display-ordering key; `None` when the item is not pinned. Never render raw.
     priority_position: int | None = None
+    # Per-character writing level for the word's characters (None for a character
+    # with no level). Filled by the session read; None when a read didn't annotate it.
+    character_writing_levels: Mapping[str, int | None] | None = None
+
+
+class ItemSource(StrEnum):
+    """Where a study item came from: a single add, a CSV batch row or a HanziHero sync."""
+
+    API = "api"
+    IMPORT = "import"
+    HANZIHERO = "hanzihero"
 
 
 class PriorityEdge(StrEnum):
@@ -49,13 +65,14 @@ class StudyItemFilters:
 
     `due` is the shorthand for `due_to = now`; the service resolves it against the
     clock before the adapter sees the filters, so an adapter only honours the
-    instant bounds. `hsk_levels` holds `None` for the `none` (outside HSK) bucket.
+    instant bounds. `handwriting_levels` holds `None` for the unknown (no levelled
+    character) bucket.
     """
 
     due: bool = False
     leech: bool = False
     states: tuple[SrsState, ...] = ()
-    hsk_levels: tuple[int | None, ...] = ()
+    handwriting_levels: tuple[int | None, ...] = ()
     pos_tags: tuple[str, ...] = ()
     search: str | None = None
     due_from: datetime | None = None
@@ -95,6 +112,22 @@ class BatchRowStatus(StrEnum):
     ERROR = "error"
 
 
+class ImportSkipReason(StrEnum):
+    """The bounded reason a batch-import row produced no item.
+
+    `AMBIGUOUS` is a genuine choice between several entries; `OTHER_READING` is a
+    single entry the dictionary stores under a different reading than the row
+    supplied (the learner can still confirm it by hand, but there is nothing to
+    choose between).
+    """
+
+    FORMAT = "format"
+    NOT_FOUND = "not_found"
+    AMBIGUOUS = "ambiguous"
+    OTHER_READING = "other_reading"
+    DUPLICATE = "duplicate"
+
+
 @dataclass(frozen=True, slots=True)
 class BatchImportRow:
     """One CSV line: a hanzi + numbered-tone pinyin pair to enqueue."""
@@ -113,8 +146,10 @@ class BatchImportOutcome:
     status: BatchRowStatus
     study_item_id: int | None = None
     detail: str | None = None  # reason a row was skipped or errored
-    # populated when `detail` is an ambiguous-match error: the entries the
-    # caller can choose between to resolve the row (e.g. via `POST /study-items`)
+    # the bounded reason an error row produced no item; None for created/skipped
+    reason: ImportSkipReason | None = None
+    # populated when `detail` is an unresolved error: the entries the caller can
+    # choose between to resolve the row (e.g. via `POST /study-items`)
     candidates: tuple[DictionaryEntry, ...] = ()
 
 

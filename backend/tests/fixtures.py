@@ -11,6 +11,7 @@ from datetime import UTC, datetime, timedelta
 from itertools import count, pairwise
 from typing import Any, TypeVar
 
+from opentelemetry import metrics as otel_metrics
 from opentelemetry.sdk._logs import ReadableLogRecord
 from opentelemetry.sdk._logs.export import InMemoryLogRecordExporter
 from opentelemetry.sdk.metrics.export import InMemoryMetricReader
@@ -19,18 +20,40 @@ from shougong.application.settings import Settings
 from shougong.application.telemetry import Telemetry
 from shougong.usecase.commons.page import Page
 from shougong.usecase.configuration.transaction import ITransactionTemplate
-from shougong.usecase.dictionary.gateway import ICedictSource, IDictionaryRepository, IHskDatasetSource
+from shougong.usecase.dictionary.gateway import (
+    ICedictSource,
+    IDictionaryRepository,
+    IHskCharacterSource,
+    IHskDatasetSource,
+    IOfficialHskSource,
+)
 from shougong.usecase.dictionary.model import (
     CedictRecord,
     DictionaryEntry,
+    DictionaryWordGroup,
+    HskCharacter,
     HskDatasetWord,
     RelatedEntry,
     RelatedEntryPage,
+    group_entries,
 )
+from shougong.usecase.hanzihero.gateway import (
+    IBatchImporter,
+    IHanziHeroConnectionRepository,
+    IHanziHeroExportGateway,
+    IHanziHeroLoginGateway,
+)
+from shougong.usecase.hanzihero.model import HanziHeroConnection, HanziHeroExports
 from shougong.usecase.health.checker import HealthCheckResult, IHealthChecker
 from shougong.usecase.insights.gateway import IInsightRepository
-from shougong.usecase.insights.model import GradeWindow, InsightBucket, ReviewGrade, StudyCounts
-from shougong.usecase.insights.policy import WINDOW_SIZE, is_leech, order_leeches
+from shougong.usecase.insights.model import (
+    GradeWindow,
+    InsightBucket,
+    ReviewGrade,
+    StudyCounts,
+    StudyDistribution,
+)
+from shougong.usecase.insights.policy import DIFFICULTY_BANDS, WINDOW_SIZE, is_leech, order_leeches
 from shougong.usecase.reading.gateway import (
     DialogueLine,
     IReadingHistoryRepository,
@@ -43,9 +66,11 @@ from shougong.usecase.reading.gateway import (
     SegmentedToken,
 )
 from shougong.usecase.reading.model import (
+    OTHER_MODEL_LABEL,
     GeneratedReading,
     PartOfSpeech,
     ReadingFormat,
+    ReadingGenerationError,
     ReadingRequest,
     ReadingSummary,
     ReadingTopic,
@@ -58,8 +83,20 @@ from shougong.usecase.srs.engine import ISrsEngine
 from shougong.usecase.srs.model import SrsCard, SrsRating, SrsReviewLog, SrsState
 from shougong.usecase.strokes.gateway import IHanziStrokeSource, IStrokeRepository
 from shougong.usecase.strokes.model import CharacterStrokes, StrokeLookupResult
+from shougong.usecase.strokes.telemetry import StrokesTelemetry
 from shougong.usecase.study.gateway import IStudyItemRepository
-from shougong.usecase.study.model import PriorityEdge, SessionKind, StudyItem, StudyItemFilters, StudyItemSort
+from shougong.usecase.study.model import (
+    BatchImportOutcome,
+    BatchImportReport,
+    BatchImportRow,
+    BatchRowStatus,
+    ItemSource,
+    PriorityEdge,
+    SessionKind,
+    StudyItem,
+    StudyItemFilters,
+    StudyItemSort,
+)
 from shougong.usecase.study.shuffler import IShuffler
 from shougong.usecase.study_item_history.gateway import IStudyItemHistoryRepository
 from shougong.usecase.study_item_history.model import StudyItemHistory
@@ -77,6 +114,7 @@ def make_dictionary_entry(
     definitions: tuple[str, ...] = ("to learn", "to study"),
     hsk_level: int | None = None,
     pos_tags: tuple[str, ...] = (),
+    handwriting_level: int | None = None,
 ) -> DictionaryEntry:
     return DictionaryEntry(
         id=entry_id,
@@ -85,6 +123,7 @@ def make_dictionary_entry(
         definitions=definitions,
         hsk_level=hsk_level,
         pos_tags=pos_tags,
+        handwriting_level=handwriting_level,
     )
 
 
@@ -127,17 +166,30 @@ class FakeDictionaryRepository(IDictionaryRepository):
         entries: list[DictionaryEntry] | None = None,
         *,
         study_items: Mapping[int, int] | None = None,
+        enrichment_version: int | None = None,
+        protected: set[int] | None = None,
+        official_level_totals: Mapping[int, int] | None = None,
+        character_levels: Mapping[str, int] | None = None,
     ) -> None:
         self.entries: list[DictionaryEntry] = list(entries or [])
         # entry id -> the id of the study item queuing it
         self.study_items: dict[int, int] = dict(study_items or {})
+        # entry ids a study item or its history references; never cleaned up
+        self.protected: set[int] = set(protected or ()) | set(self.study_items)
+        self.stored_enrichment_version = enrichment_version
+        self.stored_official_level_totals: dict[int, int] | None = (
+            dict(official_level_totals) if official_level_totals is not None else None
+        )
+        self.character_levels: dict[str, int] = dict(character_levels or {})
+        self.hsk_words_calls = 0
         self._ids = count(1)
 
-    async def search(self, query: str, *, limit: int, offset: int) -> Page[DictionaryEntry]:
+    async def search(self, query: str, *, limit: int, offset: int) -> Page[DictionaryWordGroup]:
         matches = [e for e in self.entries if query in e.simplified or query in e.pinyin]
+        groups = group_entries(matches)
         return Page(
-            items=tuple(matches[offset : offset + limit]),
-            total=len(matches),
+            items=tuple(groups[offset : offset + limit]),
+            total=len(groups),
             limit=limit,
             offset=offset,
         )
@@ -162,8 +214,8 @@ class FakeDictionaryRepository(IDictionaryRepository):
         related.sort(
             key=lambda entry: (
                 -len(target_chars & set(entry.simplified)),
-                entry.hsk_level is None,
-                entry.hsk_level or 0,
+                entry.handwriting_level is None,
+                entry.handwriting_level or 0,
                 len(entry.simplified),
                 entry.id,
             )
@@ -177,6 +229,18 @@ class FakeDictionaryRepository(IDictionaryRepository):
     async def count(self) -> int:
         return len(self.entries)
 
+    async def list_all(self) -> list[DictionaryEntry]:
+        return sorted(self.entries, key=lambda e: e.id)
+
+    async def protected_entry_ids(self) -> frozenset[int]:
+        return frozenset(self.protected)
+
+    async def delete_entries(self, entry_ids: Sequence[int]) -> int:
+        wanted = set(entry_ids)
+        before = len(self.entries)
+        self.entries = [e for e in self.entries if e.id not in wanted]
+        return before - len(self.entries)
+
     async def bulk_add(self, records: Sequence[CedictRecord]) -> int:
         for record in records:
             self.entries.append(
@@ -189,22 +253,52 @@ class FakeDictionaryRepository(IDictionaryRepository):
             )
         return len(records)
 
-    async def apply_hsk(self, dataset: Mapping[str, HskDatasetWord]) -> int:
+    async def apply_enrichment(self, dataset: Mapping[str, HskDatasetWord]) -> int:
         for i, entry in enumerate(self.entries):
             word = dataset.get(entry.simplified)
-            if word is not None:
+            if word is None:
+                self.entries[i] = replace(entry, hsk_level=None, pos_tags=())
+            else:
                 self.entries[i] = replace(entry, hsk_level=word.hsk_level, pos_tags=word.pos_tags)
         return len(dataset)
 
-    async def count_with_hsk(self) -> int:
-        return sum(1 for e in self.entries if e.hsk_level is not None)
+    async def enrichment_version(self) -> int | None:
+        return self.stored_enrichment_version
+
+    async def official_level_totals(self) -> dict[int, int] | None:
+        return None if self.stored_official_level_totals is None else dict(self.stored_official_level_totals)
+
+    async def set_enrichment_version(self, version: int, level_totals: Mapping[int, int]) -> None:
+        self.stored_enrichment_version = version
+        self.stored_official_level_totals = dict(level_totals)
 
     async def hsk_words(self) -> list[HskDatasetWord]:
+        self.hsk_words_calls += 1
         seen: dict[str, HskDatasetWord] = {}
         for e in self.entries:
             if e.hsk_level is not None and e.simplified not in seen:
                 seen[e.simplified] = HskDatasetWord(simplified=e.simplified, hsk_level=e.hsk_level, pos_tags=e.pos_tags)
         return list(seen.values())
+
+    async def apply_character_levels(self, levels: Mapping[str, int]) -> int:
+        self.character_levels.update(levels)
+        return len(levels)
+
+    async def simplified_forms(self) -> list[tuple[int, str]]:
+        return [(entry.id, entry.simplified) for entry in self.entries]
+
+    async def character_writing_levels(self, characters: Sequence[str]) -> Mapping[str, int]:
+        return {
+            character: self.character_levels[character]
+            for character in characters
+            if character in self.character_levels
+        }
+
+    async def set_handwriting_levels(self, levels: Mapping[int, int | None]) -> int:
+        for index, entry in enumerate(self.entries):
+            if entry.id in levels:
+                self.entries[index] = replace(entry, handwriting_level=levels[entry.id])
+        return len(levels)
 
 
 class FakeCedictSource(ICedictSource):
@@ -245,6 +339,97 @@ class FakeHanziStrokeSource(IHanziStrokeSource):
     async def fetch(self, character: str) -> CharacterStrokes | None:
         self.fetch_calls += 1
         return self.data.get(character)
+
+
+class FakeHanziHeroConnectionRepository(IHanziHeroConnectionRepository):
+    def __init__(self, connection: HanziHeroConnection | None = None) -> None:
+        self.connection = connection
+
+    async def get(self) -> HanziHeroConnection | None:
+        return self.connection
+
+    async def save(self, connection: HanziHeroConnection) -> None:
+        self.connection = connection
+
+
+class StubHanziHeroLoginGateway(IHanziHeroLoginGateway):
+    """Returns a fixed session cookie, or raises the configured error, recording every attempt."""
+
+    def __init__(
+        self,
+        *,
+        session_cookie: str = "_hanzi_hero_key=session",
+        error: BaseException | None = None,
+    ) -> None:
+        self.session_cookie = session_cookie
+        self.error = error
+        self.calls: list[tuple[str, str]] = []
+
+    async def log_in(self, identifier: str, password: str) -> str:
+        self.calls.append((identifier, password))
+        if self.error is not None:
+            raise self.error
+        return self.session_cookie
+
+
+class StubHanziHeroExportGateway(IHanziHeroExportGateway):
+    """Returns fixed raw exports, or raises the configured error, recording the cookie it saw."""
+
+    def __init__(
+        self,
+        exports: HanziHeroExports | None = None,
+        *,
+        error: BaseException | None = None,
+    ) -> None:
+        self.exports = exports or HanziHeroExports(characters="", words="", dictionary="")
+        self.error = error
+        self.calls: list[str] = []
+
+    async def fetch_exports(self, session_cookie: str) -> HanziHeroExports:
+        self.calls.append(session_cookie)
+        if self.error is not None:
+            raise self.error
+        return self.exports
+
+
+class RecordingBatchImporter(IBatchImporter):
+    """Records each chunk the sync submits and reports a status per row."""
+
+    def __init__(
+        self,
+        *,
+        statuses: Sequence[BatchRowStatus] | None = None,
+        error: BaseException | None = None,
+    ) -> None:
+        self.statuses = list(statuses) if statuses is not None else None
+        self.error = error
+        self.calls: list[tuple[tuple[BatchImportRow, ...], ItemSource]] = []
+
+    async def import_batch(
+        self, rows: Sequence[BatchImportRow], *, source: ItemSource = ItemSource.IMPORT
+    ) -> BatchImportReport:
+        self.calls.append((tuple(rows), source))
+        if self.error is not None:
+            raise self.error
+        outcomes = tuple(
+            BatchImportOutcome(
+                row=index,
+                hanzi=row.hanzi,
+                pinyin=row.pinyin,
+                status=status,
+                study_item_id=index if status is BatchRowStatus.CREATED else None,
+            )
+            for index, (row, status) in enumerate(zip(rows, self._statuses(len(rows)), strict=True), start=1)
+        )
+        return BatchImportReport(outcomes=outcomes)
+
+    def _statuses(self, count: int) -> list[BatchRowStatus]:
+        return self.statuses if self.statuses is not None else [BatchRowStatus.CREATED] * count
+
+
+def build_strokes_telemetry() -> StrokesTelemetry:
+    """The strokes collaborator over the API's no-op meter — behaviour tests never read signals."""
+    return StrokesTelemetry(otel_metrics.NoOpMeter("tests.strokes"))
 
 
 class StubSrsEngine(ISrsEngine):
@@ -321,6 +506,7 @@ class FakeStudyItemRepository(IStudyItemRepository):
         self.review_logs: dict[int, list[SrsReviewLog]] = {}
         self.priorities: dict[int, int] = {}
         self.history = history or FakeStudyItemHistoryRepository()
+        self.list_known_entries_calls = 0
         self._ids = count(1)
 
     def _with_priority(self, item: StudyItem) -> StudyItem:
@@ -344,6 +530,7 @@ class FakeStudyItemRepository(IStudyItemRepository):
         return [item for item in self.items if item.id in wanted]
 
     async def list_known_entries(self) -> list[DictionaryEntry]:
+        self.list_known_entries_calls += 1
         return [item.entry for item in self.items]
 
     async def prioritise(self, item_id: int, edge: PriorityEdge) -> StudyItem:
@@ -395,8 +582,8 @@ class FakeStudyItemRepository(IStudyItemRepository):
             rows = [i for i in rows if i.card.due < filters.due_to]
         if filters.states:
             rows = [i for i in rows if i.card.state in filters.states]
-        if filters.hsk_levels:
-            rows = [i for i in rows if i.entry.hsk_level in filters.hsk_levels]
+        if filters.handwriting_levels:
+            rows = [i for i in rows if i.entry.handwriting_level in filters.handwriting_levels]
         if filters.pos_tags:
             wanted = set(filters.pos_tags)
             rows = [i for i in rows if wanted & set(i.entry.pos_tags)]
@@ -453,6 +640,7 @@ class FakeInsightRepository(IInsightRepository):
         learned: InsightBucket | None = None,
         counts: StudyCounts | None = None,
         stability: Sequence[int] | None = None,
+        difficulty: Mapping[str, int] | None = None,
         due_windows: Sequence[int] | None = None,
         transitions: Sequence[datetime] | None = None,
         leeches: int = 0,
@@ -462,6 +650,7 @@ class FakeInsightRepository(IInsightRepository):
         self.learned = learned or InsightBucket(total=0, items=())
         self.counts = counts or StudyCounts(total=0, learning=0, due=0, due_learning=0)
         self.stability = list(stability or [0, 0, 0, 0, 0])
+        self.difficulty = dict(difficulty or dict.fromkeys(DIFFICULTY_BANDS, 0))
         self.due_windows = list(due_windows or [])
         self.transitions = list(transitions or [])
         self.leeches = leeches
@@ -469,7 +658,7 @@ class FakeInsightRepository(IInsightRepository):
         self.mistake_calls: list[tuple[datetime, datetime, int]] = []
         self.learned_calls: list[tuple[datetime, datetime, int]] = []
         self.counts_calls: list[datetime] = []
-        self.stability_calls: list[tuple[float, ...]] = []
+        self.distribution_calls: list[tuple[float, ...]] = []
         self.due_window_calls: list[list[tuple[datetime, datetime]]] = []
         self.leech_count_calls: list[tuple[int, int]] = []
         self.transition_calls = 0
@@ -493,9 +682,12 @@ class FakeInsightRepository(IInsightRepository):
         self.counts_calls.append(now)
         return self.counts
 
-    async def stability_counts(self, *, boundaries: Sequence[float]) -> list[int]:
-        self.stability_calls.append(tuple(boundaries))
-        return list(self.stability)
+    async def study_distribution(self, *, boundaries: Sequence[float]) -> StudyDistribution:
+        self.distribution_calls.append(tuple(boundaries))
+        return StudyDistribution(
+            stability=tuple(self.stability),
+            difficulty=dict(self.difficulty),
+        )
 
     async def leech_count(self, *, window_size: int, threshold: int) -> int:
         self.leech_count_calls.append((window_size, threshold))
@@ -511,8 +703,9 @@ class FakeInsightRepository(IInsightRepository):
 
 
 # A canned gateway response: a plain string is the text; a dict is
-# {"text": ..., "lines": [{"speaker", "text"}, ...]} for dialogue.
-FakeReadingResponse = str | dict[str, object]
+# {"text": ..., "lines": [{"speaker", "text"}, ...]} for dialogue; an error is
+# raised on the call that reaches it.
+FakeReadingResponse = str | dict[str, object] | ReadingGenerationError
 
 
 class FakeReadingTextGateway(IReadingTextGateway):
@@ -523,13 +716,17 @@ class FakeReadingTextGateway(IReadingTextGateway):
         self, response: FakeReadingResponse | Sequence[FakeReadingResponse], *, tokens_per_call: int = 100
     ) -> None:
         # One item → returned every call; a sequence → one per call, last repeats.
-        self._responses = [response] if isinstance(response, str | dict) else list(response)
+        single = isinstance(response, (str, dict, ReadingGenerationError))
+        self._responses = [response] if single else list(response)
         self._tokens_per_call = tokens_per_call
         self.calls: list[dict[str, object]] = []
         self.models: tuple[str, ...] = ("fake-model",)
 
     async def list_models(self) -> tuple[str, ...]:
         return self.models
+
+    def model_label(self, requested: str) -> str:
+        return requested if requested in self.models else OTHER_MODEL_LABEL
 
     async def generate(
         self,
@@ -558,6 +755,8 @@ class FakeReadingTextGateway(IReadingTextGateway):
             }
         )
         response = self._responses[min(len(self.calls) - 1, len(self._responses) - 1)]
+        if isinstance(response, ReadingGenerationError):
+            raise response
         if isinstance(response, str):
             text, lines = response, ()
         else:
@@ -634,14 +833,34 @@ class FakeReadingHistoryRepository(IReadingHistoryRepository):
         return page, len(matched)
 
 
-class FakeHskDatasetSource(IHskDatasetSource):
-    def __init__(self, words: dict[str, HskDatasetWord] | None = None) -> None:
-        self.words: dict[str, HskDatasetWord] = dict(words or {})
+class FakeOfficialHskSource(IOfficialHskSource):
+    def __init__(self, levels: dict[str, int] | None = None) -> None:
+        self.levels: dict[str, int] = dict(levels or {})
         self.fetch_calls = 0
 
-    async def fetch(self) -> dict[str, HskDatasetWord]:
+    async def fetch(self) -> dict[str, int]:
         self.fetch_calls += 1
-        return dict(self.words)
+        return dict(self.levels)
+
+
+class FakeHskDatasetSource(IHskDatasetSource):
+    def __init__(self, pos_tags: dict[str, tuple[str, ...]] | None = None) -> None:
+        self.pos_tags: dict[str, tuple[str, ...]] = dict(pos_tags or {})
+        self.fetch_calls = 0
+
+    async def fetch(self) -> dict[str, tuple[str, ...]]:
+        self.fetch_calls += 1
+        return dict(self.pos_tags)
+
+
+class FakeHskCharacterSource(IHskCharacterSource):
+    def __init__(self, characters: dict[str, HskCharacter] | None = None) -> None:
+        self.characters: dict[str, HskCharacter] = dict(characters or {})
+        self.fetch_calls = 0
+
+    async def fetch(self) -> dict[str, HskCharacter]:
+        self.fetch_calls += 1
+        return dict(self.characters)
 
 
 class FakeReadingTopicRepository(IReadingTopicRepository):

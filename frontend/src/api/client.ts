@@ -3,8 +3,12 @@ import type {
   BatchImportRowRequest,
   CharacterStrokes,
   DictionaryEntry,
+  DictionaryWord,
   ExtraStudy,
   GenerateReadingRequest,
+  HanziHeroConnectRequest,
+  HanziHeroStatus,
+  HanziHeroSyncResponse,
   Page,
   PriorityEdge,
   ReadingSummaryPage,
@@ -34,6 +38,7 @@ export class ApiError extends Error {
   constructor(
     readonly status: number,
     message: string,
+    readonly code?: string,
   ) {
     super(message);
     this.name = "ApiError";
@@ -47,13 +52,15 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   });
   if (!res.ok) {
     let detail = res.statusText;
+    let code: string | undefined;
     try {
       const body = await res.json();
       detail = body.detail ?? detail;
+      code = typeof body.code === "string" ? body.code : undefined;
     } catch {
       /* non-JSON body */
     }
-    throw new ApiError(res.status, detail);
+    throw new ApiError(res.status, detail, code);
   }
   if (res.status === 204) return undefined as T;
   return (await res.json()) as T;
@@ -61,7 +68,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 
 export const api = {
   // --- dictionary ---
-  searchDictionary(q: string, limit = 20, offset = 0): Promise<Page<DictionaryEntry>> {
+  searchDictionary(q: string, limit = 20, offset = 0): Promise<Page<DictionaryWord>> {
     const p = new URLSearchParams({ q, limit: String(limit) });
     if (offset) p.set("offset", String(offset));
     return request(`/dictionary-entries?${p}`);
@@ -84,7 +91,7 @@ export const api = {
     if (opts.due) p.set("due", "true");
     if (opts.leech) p.set("leech", "true");
     for (const state of opts.state ?? []) p.append("state", state);
-    for (const level of opts.hsk_level ?? []) p.append("hsk_level", String(level));
+    for (const level of opts.handwriting_level ?? []) p.append("handwriting_level", String(level));
     for (const tag of opts.pos_tag ?? []) p.append("pos_tag", tag);
     if (opts.search) p.set("search", opts.search);
     if (opts.due_from) p.set("due_from", opts.due_from);
@@ -171,6 +178,20 @@ export const api = {
   },
   listReadingModels(): Promise<string[]> {
     return request("/reading-texts/models");
+  },
+
+  // --- hanzihero connection ---
+  getHanziHeroStatus(): Promise<HanziHeroStatus> {
+    return request("/hanzihero/connection");
+  },
+  connectHanziHero(req: HanziHeroConnectRequest): Promise<HanziHeroStatus> {
+    return request("/hanzihero/connection", {
+      method: "POST",
+      body: JSON.stringify(req),
+    });
+  },
+  syncHanziHero(): Promise<HanziHeroSyncResponse> {
+    return request("/hanzihero/sync", { method: "POST" });
   },
 
   // --- reading vocabulary overview ---

@@ -1,10 +1,10 @@
 import type { SrsRating, StudyItem } from "../api/types.ts";
-import { TOLERANCE_PRESETS } from "../lib/localSettings.ts";
 import { gradeOf } from "../lib/practiceGrades.ts";
 import type { QuizPhase } from "../lib/quizPractice.ts";
 import { STAGE_HORIZONTAL_PADDING, STAGE_TOP } from "../lib/safeArea.ts";
 import type { Presentation } from "../lib/useMediaQuery.ts";
 import { FlipCards } from "./FlipCards.tsx";
+import { WordLevels } from "./HskChip.tsx";
 import { Pinyin } from "./Pinyin.tsx";
 import { SrsIntactChip } from "./SrsIntactChip.tsx";
 import { StrokePlayer } from "./StrokePlayer.tsx";
@@ -38,7 +38,9 @@ function ProgressSegments({
  * The practice stage's coloured subject band: the header row, session
  * progress, tone-coloured pinyin, the one glyph slot and the meaning. The
  * glyph renders once per phase — the stroke player in info, hidden cards in
- * prompt, and the answer cards in revealed with an in-place player swap.
+ * prompt, and the answer cards in revealed with an in-place player swap. With
+ * handwriting on the middle owns the glyph (the canvas in prompt, the
+ * comparison in revealed), so the band drops its slot.
  */
 export function PracticeBand({
   presentation,
@@ -55,8 +57,6 @@ export function PracticeBand({
   onExit,
   handwritingEnabled,
   onHandwritingEnabledChange,
-  tolerancePercent,
-  onToleranceChange,
 }: {
   presentation: Presentation;
   item: StudyItem;
@@ -79,13 +79,18 @@ export function PracticeBand({
   onExit: () => void;
   handwritingEnabled: boolean;
   onHandwritingEnabledChange: (on: boolean) => void;
-  tolerancePercent: number;
-  onToleranceChange: (percent: number) => void;
 }) {
   const mobile = presentation === "mobile";
   const chars = [...item.entry.simplified];
   const playerSize = mobile ? 150 : 175;
-  const showPlayer = phase === "info" || (phase === "revealed" && playerOn);
+  // With handwriting on the middle carries the glyph: the writing canvas during
+  // recall, the single-character pair on an early peek, and the learner-vs-model
+  // comparison at the reveal. The band drops its own slot (cards and player) so
+  // that glyph appears once; pinyin, levels and meaning stay.
+  const middleCarriesGlyph =
+    handwritingEnabled && (phase === "prompt" || phase === "peek" || phase === "revealed");
+  const showPlayer =
+    !middleCarriesGlyph && (phase === "info" || (phase === "revealed" && playerOn));
 
   const handwriting = (
     <div
@@ -100,20 +105,6 @@ export function PracticeBand({
         />
         Escrever à mão
       </label>
-      {handwritingEnabled && (
-        <select
-          value={tolerancePercent}
-          onChange={(event) => onToleranceChange(Number(event.target.value))}
-          title="Tolerância de erros"
-          className="rounded bg-white/10 px-1.5 py-0.5 text-xs text-white/90"
-        >
-          {TOLERANCE_PRESETS.map((preset) => (
-            <option key={preset} value={preset} className="text-slate-900">
-              {preset}%
-            </option>
-          ))}
-        </select>
-      )}
     </div>
   );
 
@@ -174,11 +165,24 @@ export function PracticeBand({
           />
         </div>
 
-        {showPlayer ? (
-          <StrokePlayer key={item.id} word={item.entry.simplified} sizePx={playerSize} />
-        ) : (
-          <FlipCards chars={chars} hidden={phase === "prompt"} available={mobile ? 300 : 430} />
-        )}
+        {!middleCarriesGlyph &&
+          (showPlayer ? (
+            <StrokePlayer key={item.id} word={item.entry.simplified} sizePx={playerSize} />
+          ) : (
+            <FlipCards
+              chars={chars}
+              writingLevels={item.character_writing_levels}
+              hidden={phase === "prompt"}
+              available={mobile ? 300 : 430}
+            />
+          ))}
+
+        <div className="flex items-center gap-1.5 rounded-full bg-slate-950/35 px-3 py-1">
+          <WordLevels
+            hskLevel={item.entry.hsk_level}
+            handwritingLevel={item.entry.handwriting_level}
+          />
+        </div>
 
         <p
           className={
@@ -190,7 +194,7 @@ export function PracticeBand({
           {item.entry.definitions.slice(0, mobile ? 2 : 3).join(" · ")}
         </p>
 
-        {phase === "revealed" && (
+        {phase === "revealed" && !middleCarriesGlyph && (
           <button
             type="button"
             onClick={onTogglePlayer}

@@ -16,6 +16,7 @@ context (docs aren't needed in the image), and this isn't documentation.
 from __future__ import annotations
 
 import json
+import time
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
@@ -23,7 +24,12 @@ from typing import Any
 import httpx
 
 from shougong.usecase.reading.gateway import DialogueLine, IReadingTextGateway, ReadingDraft, RejectedDraft
-from shougong.usecase.reading.model import ReadingFormat, ReadingGenerationError
+from shougong.usecase.reading.model import (
+    OTHER_MODEL_LABEL,
+    ReadingFailureCode,
+    ReadingFormat,
+    ReadingGenerationError,
+)
 from shougong.usecase.reading.proficiency import BudgetAudience
 from shougong.usecase.reading.working_set import WorkingSet
 
@@ -69,6 +75,11 @@ _REASONING_EFFORT = "low"
 # attempt. It covers one attempt; the correction loop makes several.
 _GENERATION_TIMEOUT_SECONDS = 300.0
 _CONNECT_TIMEOUT_SECONDS = 5.0
+
+# The proxy's model list is the allowlist the `gen_ai.request.model` metric label
+# is validated against. It is refreshed at most this often, so the label resolver
+# never turns a generation into a model-list round trip.
+_MODEL_LIST_TTL_SECONDS = 300.0
 
 _TOOL_SCHEMA = {
     "type": "function",
@@ -164,10 +175,29 @@ def _build_messages(
     return messages
 
 
-def _describe_error(exc: Exception) -> str:
-    """`httpcore` raises several exceptions (`ReadTimeout`, `ReadError`, …) with an
-    empty message, so `str(exc)` alone leaves the domain error ending in ': '."""
-    return f"{type(exc).__name__}: {exc}" if str(exc) else type(exc).__name__
+_TIMEOUT_MESSAGE = "ai gateway request timed out"
+_UNREACHABLE_MESSAGE = "ai gateway is unreachable"
+_RATE_LIMITED_MESSAGE = "ai gateway rate limited the request"
+_UNEXPECTED_MESSAGE = "ai gateway returned an unexpected response"
+
+
+def _http_failure(exc: httpx.HTTPError) -> ReadingGenerationError:
+    """Classify a transport/status failure without letting any upstream text
+    into the message — only the bounded class and, for a status, the code."""
+    if isinstance(exc, httpx.TimeoutException):
+        return ReadingGenerationError(_TIMEOUT_MESSAGE, ReadingFailureCode.TIMEOUT)
+    if isinstance(exc, httpx.HTTPStatusError):
+        status = exc.response.status_code
+        if status == httpx.codes.TOO_MANY_REQUESTS:
+            return ReadingGenerationError(_RATE_LIMITED_MESSAGE, ReadingFailureCode.GATEWAY_RATE_LIMITED)
+        return ReadingGenerationError(f"ai gateway returned HTTP {status}", ReadingFailureCode.GATEWAY_HTTP_ERROR)
+    if isinstance(exc, httpx.TransportError):
+        return ReadingGenerationError(_UNREACHABLE_MESSAGE, ReadingFailureCode.GATEWAY_UNREACHABLE)
+    return ReadingGenerationError(_UNEXPECTED_MESSAGE, ReadingFailureCode.OTHER)
+
+
+def _unexpected_failure() -> ReadingGenerationError:
+    return ReadingGenerationError(_UNEXPECTED_MESSAGE, ReadingFailureCode.OTHER)
 
 
 class LiteLlmReadingGateway(IReadingTextGateway):
@@ -187,19 +217,45 @@ class LiteLlmReadingGateway(IReadingTextGateway):
         self._reasoning_effort = reasoning_effort
         self._max_output_tokens = max_output_tokens
         self._generation_timeout = generation_timeout
+        self._model_ids: frozenset[str] | None = None
+        self._models_cached_at: float | None = None
 
     @property
     def _headers(self) -> dict[str, str]:
         return {"Authorization": f"Bearer {self._api_key}"} if self._api_key else {}
 
     async def list_models(self) -> tuple[str, ...]:
+        """The proxy's model ids, served from the cache inside the refresh floor.
+
+        A failed refresh raises a bounded error and leaves the previous list (if
+        any) in place; only a never-warmed list makes the label resolver fall
+        back to `_OTHER`."""
+        if (
+            self._model_ids is not None
+            and self._models_cached_at is not None
+            and time.monotonic() - self._models_cached_at < _MODEL_LIST_TTL_SECONDS
+        ):
+            return tuple(sorted(self._model_ids))
+        models = await self._fetch_models()
+        self._model_ids = frozenset(models)
+        self._models_cached_at = time.monotonic()
+        return models
+
+    def model_label(self, requested: str) -> str:
+        if self._model_ids is not None and requested in self._model_ids:
+            return requested
+        return OTHER_MODEL_LABEL
+
+    async def _fetch_models(self) -> tuple[str, ...]:
         try:
             response = await self._client.get(f"{self._base_url}/models", headers=self._headers)
             response.raise_for_status()
             body = response.json()
             return tuple(sorted(str(entry["id"]) for entry in body["data"]))
-        except (httpx.HTTPError, KeyError, IndexError, TypeError, json.JSONDecodeError) as exc:
-            raise ReadingGenerationError(f"ai gateway request failed: {_describe_error(exc)}") from exc
+        except httpx.HTTPError as exc:
+            raise _http_failure(exc) from exc
+        except Exception as exc:
+            raise _unexpected_failure() from exc
 
     async def generate(
         self,
@@ -245,16 +301,12 @@ class LiteLlmReadingGateway(IReadingTextGateway):
             message = choices[0].get("message") or {} if choices else {}
             tool_calls = message.get("tool_calls") or []
             if not tool_calls:
-                finish_reason = choices[0].get("finish_reason") if choices else None
-                raise ReadingGenerationError(
-                    f"ai gateway returned no tool call (finish_reason={finish_reason!r}) — "
-                    "the model likely spent the whole output budget reasoning before calling the tool"
-                )
+                raise ReadingGenerationError("ai gateway returned no tool call", ReadingFailureCode.NO_TOOL_CALL)
             try:
                 arguments = json.loads(tool_calls[0]["function"]["arguments"])
             except (KeyError, IndexError, TypeError, json.JSONDecodeError) as exc:
                 raise ReadingGenerationError(
-                    "ai gateway returned a malformed tool call — the response was likely truncated"
+                    "ai gateway returned a malformed tool call", ReadingFailureCode.MALFORMED_TOOL_CALL
                 ) from exc
             usage = body.get("usage") or {}
             lines = _parse_lines(arguments.get("lines"))
@@ -263,15 +315,19 @@ class LiteLlmReadingGateway(IReadingTextGateway):
             # turns rather than failing the whole generation.
             text = str(arguments.get("text") or "").strip() or "".join(line.text for line in lines)
             if not text:
-                raise ReadingGenerationError("ai gateway returned an empty reading text")
+                raise ReadingGenerationError("ai gateway returned an empty reading text", ReadingFailureCode.EMPTY_TEXT)
             return ReadingDraft(
                 text=text,
                 prompt_tokens=int(usage.get("prompt_tokens", 0)),
                 completion_tokens=int(usage.get("completion_tokens", 0)),
                 lines=lines,
             )
-        except (httpx.HTTPError, KeyError, IndexError, TypeError, json.JSONDecodeError) as exc:
-            raise ReadingGenerationError(f"ai gateway request failed: {_describe_error(exc)}") from exc
+        except ReadingGenerationError:
+            raise
+        except httpx.HTTPError as exc:
+            raise _http_failure(exc) from exc
+        except Exception as exc:
+            raise _unexpected_failure() from exc
 
 
 def _parse_lines(raw: Any) -> tuple[DialogueLine, ...]:

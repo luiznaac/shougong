@@ -1,26 +1,41 @@
-import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
+import {
+  type ComponentType,
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { ApiError } from "../api/client.ts";
-import { useReviewMutation } from "../api/queries.ts";
+import { useCharacterStrokes, useReviewMutation } from "../api/queries.ts";
 import type { SrsRating, StudyItem } from "../api/types.ts";
-import { useHandwritingEnabled, useHandwritingTolerance } from "../lib/localSettings.ts";
+import { handwritingCanvasCap } from "../lib/handwriting.ts";
+import { useAutoReveal, useHandwritingEnabled } from "../lib/localSettings.ts";
 import { PATHS, itemPath } from "../lib/navigation.ts";
 import { gradeByHotkey, gradeConsequence } from "../lib/practiceGrades.ts";
 import {
   NEXT_LABEL,
-  QUESTION_LABEL,
   type QuizMode,
   type QuizPhase,
+  questionLabel,
   stageBandClass,
   submitRevealedGrade,
   summaryCopy,
   topBarTitle,
 } from "../lib/quizPractice.ts";
 import { STAGE_HORIZONTAL_PADDING } from "../lib/safeArea.ts";
+import {
+  type SlotCapture,
+  afterCharacterComplete,
+  revealTarget,
+  rollbackStep,
+} from "../lib/selfCheck.ts";
 import { useMediaQuery } from "../lib/useMediaQuery.ts";
-import { HandwritingQuiz } from "./HandwritingQuiz.tsx";
+import { HandwritingQuiz, type HandwritingStepProps } from "./HandwritingQuiz.tsx";
 import { PracticeBand } from "./PracticeBand.tsx";
 import { PracticeDock } from "./PracticeDock.tsx";
+import { SlotRow } from "./SlotRow.tsx";
 import { Toast } from "./Toast.tsx";
 
 /**
@@ -33,21 +48,30 @@ import { Toast } from "./Toast.tsx";
  * `record` defaults to true. Practice passes false, which keeps the whole
  * runner but never issues a write request — there is no grade call at all, so
  * "not recorded" is structural rather than a flag the backend has to honour.
+ *
+ * The handwriting step is a seam: `HandwritingStep` defaults to `HandwritingQuiz`
+ * and its tests inject a double that fires completion, so the flow runs without
+ * hanzi-writer.
  */
 export function Quiz({
   items,
   mode,
   emptyMessage,
   record = true,
+  HandwritingStep = HandwritingQuiz,
 }: {
   items: StudyItem[];
   mode: QuizMode;
   emptyMessage: string;
   record?: boolean;
+  HandwritingStep?: ComponentType<HandwritingStepProps>;
 }) {
   const navigate = useNavigate();
   const { mutateAsync: review } = useReviewMutation();
   const desktop = useMediaQuery("(min-width: 1024px)");
+  const coarsePointer = useMediaQuery("(pointer: coarse)");
+  const stackHandwriting = useMediaQuery("(max-width: 22rem)");
+  const handwritingCap = handwritingCanvasCap(coarsePointer ? "coarse" : "fine");
   const presentation = desktop ? "desktop" : "mobile";
 
   const [idx, setIdx] = useState(0);
@@ -61,12 +85,16 @@ export function Quiz({
   const [toast, setToast] = useState<string | null>(null);
   const [playerOn, setPlayerOn] = useState(false);
   const [handwritingEnabled, setHandwritingEnabled] = useHandwritingEnabled();
-  const [tolerancePercent, setTolerancePercent] = useHandwritingTolerance();
+  const [autoReveal] = useAutoReveal();
   const [drawIdx, setDrawIdx] = useState(0);
-  const drawFailedRef = useRef(false);
+  const [redrawCount, setRedrawCount] = useState(0);
+  const [snapshots, setSnapshots] = useState<(SlotCapture | null)[]>([]);
 
   const current = items[idx];
   const chars = current ? [...current.entry.simplified] : [];
+  // The peek's model comes from the same cached stroke query the handwriting
+  // child already used, so it adds no new request beyond the one the child made.
+  const { data: peekStrokes } = useCharacterStrokes(phase === "peek" ? (chars[drawIdx] ?? "") : "");
   const remaining = items.length - idx;
   const accuracy = done > 0 ? Math.round((correct / done) * 100) : 100;
   const finished = idx >= items.length;
@@ -79,14 +107,29 @@ export function Quiz({
     setPlayerOn(false);
     setPhase(mode === "lesson" ? "info" : "prompt");
     setIdx((i) => i + 1);
+    setDrawIdx(0);
+    setRedrawCount(0);
+    setSnapshots([]);
   }, [mode]);
 
-  // Forward: info → prompt → revealed → (submit + next). On `revealed` it only
+  // Forward: info → prompt → (peek) → revealed → (submit + next). A manual
+  // reveal before the last character peeks at just that one; the last
+  // character's reveal compares the whole word. On `revealed` the advance only
   // fires once a grade is selected, so it doubles as the answer confirmation.
   const goNext = useCallback(async () => {
     if (submitting || !current) return;
     if (phase === "info") return setPhase("prompt");
-    if (phase === "prompt") return setPhase("revealed");
+    if (phase === "peek") {
+      setDrawIdx((i) => i + 1);
+      return setPhase("prompt");
+    }
+    if (phase === "prompt") {
+      setSelected(null);
+      if (!handwritingEnabled || revealTarget(drawIdx, chars.length) === "whole") {
+        return setPhase("revealed");
+      }
+      return setPhase("peek");
+    }
     if (!selected) return;
 
     setSubmitting(true);
@@ -113,37 +156,99 @@ export function Quiz({
     } finally {
       setSubmitting(false);
     }
-  }, [phase, selected, submitting, current, advance, review, record]);
+  }, [
+    phase,
+    selected,
+    submitting,
+    current,
+    advance,
+    review,
+    record,
+    handwritingEnabled,
+    drawIdx,
+    chars.length,
+  ]);
 
-  // Backward: undo the selected grade, else step back a phase.
+  // What rollback would do right now, derived during render so availability and
+  // behaviour read from the same pure rule.
+  const rollbackAction = rollbackStep({
+    phase,
+    hasGrade: selected != null,
+    drawIdx,
+    count: chars.length,
+    lesson: mode === "lesson",
+    handwriting: handwritingEnabled,
+  });
+  const canRollback = rollbackAction.kind !== "unavailable";
+
+  // Backward, in the self-check's order: clear the chosen grade first; with no
+  // grade step back one character (redrawing it) into recall; from recall a
+  // lesson steps back a character and review/practice have nowhere to go. A
+  // peek just returns to the character being drawn.
   const rollback = useCallback(() => {
     if (submitting) return;
-    if (phase === "revealed") {
-      if (selected) return setSelected(null);
-      return setPhase("prompt");
+    switch (rollbackAction.kind) {
+      case "clear-grade":
+        return setSelected(null);
+      case "step-back":
+        setPhase("prompt");
+        setDrawIdx(rollbackAction.drawIdx);
+        setRedrawCount(0);
+        setSnapshots((all) => all.map((s, i) => (i < rollbackAction.drawIdx ? s : null)));
+        return;
+      case "return-to-recall":
+        return setPhase("prompt");
+      case "back-to-info":
+        setPhase("info");
+        setDrawIdx(0);
+        setRedrawCount(0);
+        setSnapshots([]);
+        return;
+      case "unavailable":
+        return;
     }
-    if (phase === "prompt" && mode === "lesson") return setPhase("info");
-  }, [phase, selected, submitting, mode]);
+  }, [submitting, rollbackAction]);
 
-  // Handwriting quiz: one character at a time. A failing character pre-selects
-  // "Errei" — same as if the user had clicked it themselves, so the existing
-  // rating grid / rollback / submit flow handles the rest with no new logic.
-  const handleCharResult = useCallback(
-    (passed: boolean) => {
-      if (!passed) drawFailedRef.current = true;
-      const next = drawIdx + 1;
-      if (next >= chars.length) {
+  // Handwriting self-check: one character at a time. The drawing is never
+  // graded — completion just moves to the next character, and the final one
+  // reveals with no note chosen, so the learner grades their own attempt. Each
+  // completion stores its snapshot (the learner's drawing and the fetched model)
+  // so the slot row can hold it during recall and compare it at the reveal. The
+  // final character reveals automatically only when the auto-reveal preference
+  // is on; off, the learner taps "Revelar" when ready.
+  const handleCharComplete = useCallback(
+    (snapshot: SlotCapture) => {
+      setSnapshots((all) => {
+        const next =
+          all.length === chars.length ? [...all] : Array.from({ length: chars.length }, () => null);
+        next[drawIdx] = snapshot;
+        return next;
+      });
+      const step = afterCharacterComplete(drawIdx, chars.length, autoReveal);
+      if (step === "next") setDrawIdx((i) => i + 1);
+      if (step === "revealed") {
+        setSelected(null);
         setPhase("revealed");
-        setSelected(drawFailedRef.current ? "again" : null);
-      } else {
-        setDrawIdx(next);
       }
     },
-    [drawIdx, chars.length],
+    [drawIdx, chars.length, autoReveal],
   );
 
-  const canRollback = phase === "revealed" || (phase === "prompt" && mode === "lesson");
+  // Clear the character being drawn: bumping the count remounts the writer so
+  // its strokes and hint state reset, while earlier characters keep their
+  // snapshots in the slot row.
+  const clearCurrent = useCallback(() => {
+    setSnapshots((all) => all.map((capture, i) => (i === drawIdx ? null : capture)));
+    setRedrawCount((count) => count + 1);
+  }, [drawIdx]);
+
   const canGoNext = phase !== "revealed" || selected != null;
+  const awaitingReveal =
+    phase === "prompt" &&
+    handwritingEnabled &&
+    !autoReveal &&
+    drawIdx === chars.length - 1 &&
+    (snapshots[drawIdx] ?? null) !== null;
 
   const stateRef = useRef({ phase, selected, canRollback });
   stateRef.current = { phase, selected, canRollback };
@@ -172,15 +277,6 @@ export function Quiz({
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [goNext, rollback, navigate]);
-
-  // Reset the drawing sequence every time a "write from memory" step begins
-  // (a new item, or rolling back into "prompt") so it always starts fresh.
-  const promptedItemId = phase === "prompt" ? current?.id : undefined;
-  useEffect(() => {
-    if (promptedItemId === undefined) return;
-    setDrawIdx(0);
-    drawFailedRef.current = false;
-  }, [promptedItemId]);
 
   useEffect(() => {
     if (!toast) return;
@@ -220,16 +316,47 @@ export function Quiz({
     );
   }
 
+  const comparing = phase === "peek" || phase === "revealed";
   const questionStrip = (
     <p className="flex items-center justify-center gap-1.5 rounded-full bg-slate-800 px-4 py-1.5 text-xs font-medium text-slate-100 ring-1 ring-white/10">
-      <span aria-hidden>{phase === "revealed" ? "✅" : "✍️"}</span>
-      {QUESTION_LABEL[phase]}
+      <span aria-hidden>{comparing ? "🔍" : "✍️"}</span>
+      {questionLabel(phase, handwritingEnabled)}
     </p>
   );
+
+  const showSlotRow = handwritingEnabled && (phase === "prompt" || comparing);
+
+  // The recall row gives the drawing slot a definite height (stretch in a row,
+  // leftover in a column) so the canvas can measure it; below ~22rem the row
+  // stacks so the square keeps a legible minimum instead of shrinking forever.
+  const handwritingRowClass = desktop
+    ? "flex items-center gap-3"
+    : stackHandwriting
+      ? "flex min-h-0 w-full flex-1 flex-col gap-3"
+      : "flex min-h-0 w-full flex-1 items-stretch justify-center gap-3";
+  const handwritingSlotClass = desktop
+    ? "flex items-center justify-center"
+    : "flex min-h-0 min-w-0 flex-1 items-center justify-center";
+  const clearButtonClass = `inline-flex shrink-0 items-center justify-center rounded-full bg-slate-800 px-3 text-[11px] font-medium text-slate-200 ring-1 ring-white/10 hover:bg-slate-700 ${
+    desktop
+      ? "self-center py-1"
+      : stackHandwriting
+        ? "min-h-11 w-full py-2"
+        : "min-h-11 self-center py-2"
+  }`;
 
   const middle = (
     <>
       {!desktop && questionStrip}
+      {showSlotRow && (
+        <SlotRow
+          chars={chars}
+          snapshots={snapshots}
+          currentIdx={drawIdx}
+          reveal={phase === "revealed" ? "whole" : phase === "peek" ? "peek" : "none"}
+          peekModel={peekStrokes?.strokes ?? []}
+        />
+      )}
       {phase === "info" && (
         <p className="px-4 text-center text-[11px] text-slate-400 lg:text-xs">
           Memorize os traços acima — a seguir você escreve de memória.
@@ -237,25 +364,49 @@ export function Quiz({
       )}
       {phase === "prompt" &&
         (handwritingEnabled ? (
-          <div className="flex flex-col items-center gap-2">
+          <div
+            className={
+              desktop
+                ? "flex flex-col items-center gap-2"
+                : "flex min-h-[10rem] w-full flex-1 flex-col items-center gap-2"
+            }
+          >
             {chars.length > 1 && (
-              <p className="text-xs text-slate-400">
+              <p className="text-xs text-slate-400 lg:hidden">
                 caractere {drawIdx + 1}/{chars.length}
               </p>
             )}
-            <HandwritingQuiz
-              key={`${current.id}-${drawIdx}`}
-              character={chars[drawIdx]}
-              tolerancePercent={tolerancePercent}
-              sizePx={desktop ? 170 : 150}
-              onResult={handleCharResult}
-            />
+            <div className={handwritingRowClass}>
+              <div
+                className={handwritingSlotClass}
+                style={desktop ? { width: handwritingCap, height: handwritingCap } : undefined}
+              >
+                <HandwritingStep
+                  key={`${current.id}-${drawIdx}-${redrawCount}`}
+                  character={chars[drawIdx]}
+                  onComplete={handleCharComplete}
+                />
+              </div>
+              <button type="button" onClick={clearCurrent} className={clearButtonClass}>
+                Limpar
+              </button>
+            </div>
+            {awaitingReveal && (
+              <p className="text-center text-xs text-slate-400">
+                Pronto — toque em “Revelar” para comparar a palavra.
+              </p>
+            )}
           </div>
         ) : (
           <p className="text-center text-xs text-slate-400">
             Escrita à mão desligada — use “Revelar” para avaliar.
           </p>
         ))}
+      {phase === "peek" && (
+        <p className="text-center text-xs text-slate-500">
+          Só este caractere. “Continuar” segue para o próximo.
+        </p>
+      )}
       {phase === "revealed" && (
         <div className="text-center">
           {selected ? (
@@ -304,8 +455,6 @@ export function Quiz({
       onExit={() => navigate(PATHS.hoje)}
       handwritingEnabled={handwritingEnabled}
       onHandwritingEnabledChange={setHandwritingEnabled}
-      tolerancePercent={tolerancePercent}
-      onToleranceChange={setTolerancePercent}
     />
   );
 
@@ -330,8 +479,8 @@ export function Quiz({
         <DesktopStage>
           {band}
           <div className="relative z-10 -mt-5 flex justify-center">{questionStrip}</div>
-          <div className="flex min-h-0 flex-1 items-center justify-center overflow-y-auto px-8 py-4">
-            {middle}
+          <div className="flex min-h-0 flex-1 flex-col overflow-y-auto px-8 py-2">
+            <div className="my-auto flex w-full flex-col items-center gap-3">{middle}</div>
           </div>
           {dock}
         </DesktopStage>
@@ -359,8 +508,8 @@ export function Quiz({
 
 function DesktopStage({ children }: { children: ReactNode }) {
   return (
-    <div className="flex min-h-[100dvh] items-center justify-center bg-slate-950 p-6">
-      <div className="flex h-[calc(100dvh-3rem)] max-h-[720px] w-full max-w-[720px] flex-col overflow-hidden rounded-[2rem] bg-slate-950 text-slate-200 ring-1 ring-white/10">
+    <div className="flex min-h-[100dvh] items-center justify-center bg-slate-950 p-3">
+      <div className="flex h-[calc(100dvh-1.5rem)] max-h-[720px] w-full max-w-[720px] flex-col overflow-hidden rounded-[2rem] bg-slate-950 text-slate-200 ring-1 ring-white/10">
         {children}
       </div>
     </div>

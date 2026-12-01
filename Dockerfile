@@ -17,7 +17,7 @@
 # ---------------------------------------------------------------------------
 # Stage 1 — build the frontend SPA to static files
 # ---------------------------------------------------------------------------
-FROM node:22-slim AS frontend
+FROM node:26-slim AS frontend
 WORKDIR /fe
 
 COPY frontend/package.json frontend/package-lock.json ./
@@ -50,7 +50,7 @@ RUN --mount=type=cache,target=/root/.cache/uv \
 # ---------------------------------------------------------------------------
 # Stage 3 — runtime
 # ---------------------------------------------------------------------------
-FROM python:3.12-slim-bookworm
+FROM python:3.15-slim-bookworm
 WORKDIR /app
 
 RUN apt-get update \

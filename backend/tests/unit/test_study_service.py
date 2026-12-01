@@ -5,6 +5,7 @@ from dataclasses import replace
 from datetime import timedelta
 
 import pytest
+from opentelemetry.metrics import NoOpMeter
 
 from shougong.usecase.commons.exceptions import ConflictError, InvalidRangeError, ResourceNotFoundError
 from shougong.usecase.commons.time import FixedClock
@@ -14,12 +15,14 @@ from shougong.usecase.strokes.service import StrokeService
 from shougong.usecase.study.model import (
     BatchImportRow,
     BatchRowStatus,
+    ImportSkipReason,
     PriorityEdge,
     SessionKind,
     StudyItemFilters,
     StudyItemSort,
 )
 from shougong.usecase.study.service import StudyService
+from shougong.usecase.study.telemetry import StudyTelemetry
 from tests.fixtures import (
     DeterministicShuffler,
     FakeDictionaryRepository,
@@ -28,6 +31,7 @@ from tests.fixtures import (
     FakeStudyItemRepository,
     FakeTransactionTemplate,
     StubSrsEngine,
+    build_strokes_telemetry,
     make_character_strokes,
     make_dictionary_entry,
     make_srs_card,
@@ -50,8 +54,9 @@ def _service(
         StubSrsEngine(),
         FixedClock(_NOW),
         FakeTransactionTemplate(),
-        strokes or StrokeService(FakeStrokeRepository(), FakeHanziStrokeSource()),
+        strokes or StrokeService(FakeStrokeRepository(), FakeHanziStrokeSource(), build_strokes_telemetry()),
         shuffler or DeterministicShuffler(),
+        StudyTelemetry(NoOpMeter("test")),
     )
 
 
@@ -87,7 +92,7 @@ async def test_add_item_warms_the_stroke_cache_for_each_character() -> None:
     entry = make_dictionary_entry(entry_id=1, simplified="学")
     service = _service(
         dictionary=FakeDictionaryRepository([entry]),
-        strokes=StrokeService(stroke_repository, stroke_source),
+        strokes=StrokeService(stroke_repository, stroke_source, build_strokes_telemetry()),
     )
 
     await service.add_item(1)
@@ -173,19 +178,19 @@ async def test_list_items_state_filter_is_any_of() -> None:
     assert [i.id for i in page.items] == [1, 2]
 
 
-async def test_list_items_hsk_filter_accepts_levels_and_none() -> None:
+async def test_list_items_handwriting_filter_accepts_levels_and_none() -> None:
     items = [
-        make_study_item(item_id=1, entry=make_dictionary_entry(entry_id=1, hsk_level=1)),
-        make_study_item(item_id=2, entry=make_dictionary_entry(entry_id=2, hsk_level=3)),
-        make_study_item(item_id=3, entry=make_dictionary_entry(entry_id=3, hsk_level=None)),
+        make_study_item(item_id=1, entry=make_dictionary_entry(entry_id=1, handwriting_level=1)),
+        make_study_item(item_id=2, entry=make_dictionary_entry(entry_id=2, handwriting_level=3)),
+        make_study_item(item_id=3, entry=make_dictionary_entry(entry_id=3, handwriting_level=None)),
     ]
     service = _service(study=FakeStudyItemRepository(items))
 
-    level_three = await service.list_items(StudyItemFilters(hsk_levels=(3,)))
-    outside_hsk = await service.list_items(StudyItemFilters(hsk_levels=(None,)))
+    level_three = await service.list_items(StudyItemFilters(handwriting_levels=(3,)))
+    unknown = await service.list_items(StudyItemFilters(handwriting_levels=(None,)))
 
     assert [i.id for i in level_three.items] == [2]
-    assert [i.id for i in outside_hsk.items] == [3]
+    assert [i.id for i in unknown.items] == [3]
 
 
 async def test_list_items_pos_tag_filter_intersects_the_entry_tags() -> None:
@@ -224,16 +229,16 @@ async def test_list_items_filters_combine_with_and() -> None:
     items = [
         make_study_item(
             item_id=1,
-            entry=make_dictionary_entry(entry_id=1, simplified="学习", hsk_level=1),
+            entry=make_dictionary_entry(entry_id=1, simplified="学习", handwriting_level=1),
         ),
         make_study_item(
             item_id=2,
-            entry=make_dictionary_entry(entry_id=2, simplified="学", hsk_level=2),
+            entry=make_dictionary_entry(entry_id=2, simplified="学", handwriting_level=2),
         ),
     ]
     service = _service(study=FakeStudyItemRepository(items))
 
-    page = await service.list_items(StudyItemFilters(search="学", hsk_levels=(1,)))
+    page = await service.list_items(StudyItemFilters(search="学", handwriting_levels=(1,)))
 
     assert [i.id for i in page.items] == [1]
 
@@ -438,6 +443,17 @@ async def test_review_session_shuffles_the_whole_due_block() -> None:
     assert sorted(shuffler.calls[0]) == [1, 2]
 
 
+async def test_session_exposes_each_character_writing_level_with_unknown_as_null() -> None:
+    entry = make_dictionary_entry(entry_id=1, simplified="好啊", handwriting_level=2)
+    study = FakeStudyItemRepository([make_study_item(item_id=1, entry=entry)])
+    dictionary = FakeDictionaryRepository([entry], character_levels={"好": 2})
+    service = _service(study=study, dictionary=dictionary)
+
+    session = await service.session(SessionKind.LESSON)
+
+    assert session.items[0].character_writing_levels == {"好": 2, "啊": None}
+
+
 async def test_empty_session_is_a_fresh_id_and_no_items() -> None:
     service = _service(study=FakeStudyItemRepository())
 
@@ -523,7 +539,7 @@ async def test_import_batch_warms_the_stroke_cache_for_created_rows_only() -> No
     stroke_source = FakeHanziStrokeSource({c: make_character_strokes(character=c) for c in "学习你好"})
     service = _service(
         dictionary=FakeDictionaryRepository([_XUE_XI, _NI_HAO]),
-        strokes=StrokeService(stroke_repository, stroke_source),
+        strokes=StrokeService(stroke_repository, stroke_source, build_strokes_telemetry()),
     )
 
     report = await service.import_batch(
@@ -551,6 +567,109 @@ async def test_import_batch_reports_ambiguous_match_with_candidates() -> None:
     assert "#10" in (report.outcomes[0].detail or "") and "#11" in (report.outcomes[0].detail or "")
     assert [c.id for c in report.outcomes[0].candidates] == [10, 11]
     assert study.items == []
+
+
+async def test_import_batch_drops_a_surname_match_in_favour_of_the_common_reading() -> None:
+    common = DictionaryEntry(id=20, simplified="明", pinyin="ming2", definitions=("bright",))
+    surname = DictionaryEntry(
+        id=21,
+        simplified="明",
+        pinyin="ming2",
+        definitions=("Ming Dynasty (1368–1644)", "surname Ming"),
+    )
+    service, study = _batch_service([common, surname])
+
+    report = await service.import_batch([BatchImportRow(hanzi="明", pinyin="ming2")])
+
+    assert report.outcomes[0].status is BatchRowStatus.CREATED
+    assert [item.entry.id for item in study.items] == [20]
+
+
+async def test_import_batch_hides_surname_candidates_from_the_other_readings_list() -> None:
+    common = DictionaryEntry(id=30, simplified="行", pinyin="xing2", definitions=("to walk",))
+    surname = DictionaryEntry(id=31, simplified="行", pinyin="hang2", definitions=("surname Hang",))
+    service, study = _batch_service([common, surname])
+
+    report = await service.import_batch([BatchImportRow(hanzi="行", pinyin="hang4")])
+
+    outcome = report.outcomes[0]
+    assert outcome.status is BatchRowStatus.ERROR
+    assert [candidate.id for candidate in outcome.candidates] == [30]
+    assert "#31" not in (outcome.detail or "")
+    assert study.items == []
+
+
+async def test_import_batch_keeps_a_surname_candidate_when_no_common_entry_exists() -> None:
+    surname = DictionaryEntry(id=40, simplified="区", pinyin="ou1", definitions=("surname Ou",))
+    service, study = _batch_service([surname])
+
+    report = await service.import_batch([BatchImportRow(hanzi="区", pinyin="ou1")])
+
+    assert report.outcomes[0].status is BatchRowStatus.CREATED
+    assert [item.entry.id for item in study.items] == [40]
+
+
+async def test_import_batch_keeps_a_genuine_ambiguity_after_dropping_the_surname() -> None:
+    walk = DictionaryEntry(id=50, simplified="行", pinyin="xing2", definitions=("to walk",))
+    ok = DictionaryEntry(id=51, simplified="行", pinyin="xing2", definitions=("OK",))
+    surname = DictionaryEntry(id=52, simplified="行", pinyin="xing2", definitions=("surname Xing",))
+    service, study = _batch_service([walk, ok, surname])
+
+    report = await service.import_batch([BatchImportRow(hanzi="行", pinyin="xing2")])
+
+    outcome = report.outcomes[0]
+    assert outcome.status is BatchRowStatus.ERROR
+    assert [candidate.id for candidate in outcome.candidates] == [50, 51]
+    assert study.items == []
+
+
+async def test_import_batch_treats_an_already_queued_exact_match_as_duplicate() -> None:
+    walk = DictionaryEntry(id=10, simplified="行", pinyin="xing2", definitions=("to walk",))
+    ok = DictionaryEntry(id=11, simplified="行", pinyin="xing2", definitions=("OK",))
+    study = FakeStudyItemRepository([make_study_item(entry=walk)])
+    service, _ = _batch_service([walk, ok], study=study)
+
+    report = await service.import_batch([BatchImportRow(hanzi="行", pinyin="xing2")])
+
+    assert report.outcomes[0].status is BatchRowStatus.SKIPPED
+    assert report.outcomes[0].detail == "já está na fila"
+
+
+async def test_import_batch_treats_an_already_queued_other_reading_as_duplicate() -> None:
+    grape = DictionaryEntry(id=20, simplified="葡萄", pinyin="pu2 tao5", definitions=("grape",))
+    study = FakeStudyItemRepository([make_study_item(entry=grape)])
+    service, _ = _batch_service([grape], study=study)
+
+    report = await service.import_batch([BatchImportRow(hanzi="葡萄", pinyin="pu2 tao2")])
+
+    assert report.outcomes[0].status is BatchRowStatus.SKIPPED
+    assert report.outcomes[0].detail == "já está na fila"
+
+
+async def test_import_batch_reports_a_single_other_reading_with_its_own_reason() -> None:
+    adult = DictionaryEntry(id=30, simplified="大人", pinyin="da4 ren5", definitions=("adult",))
+    service, study = _batch_service([adult])
+
+    report = await service.import_batch([BatchImportRow(hanzi="大人", pinyin="da4 ren2")])
+
+    outcome = report.outcomes[0]
+    assert outcome.status is BatchRowStatus.ERROR
+    assert outcome.reason is ImportSkipReason.OTHER_READING
+    assert [c.id for c in outcome.candidates] == [30]
+    assert study.items == []
+
+
+async def test_import_batch_keeps_a_multi_other_reading_as_ambiguous() -> None:
+    walk = DictionaryEntry(id=40, simplified="行", pinyin="xing2", definitions=("to walk",))
+    line = DictionaryEntry(id=41, simplified="行", pinyin="hang2", definitions=("line",))
+    service, _ = _batch_service([walk, line])
+
+    report = await service.import_batch([BatchImportRow(hanzi="行", pinyin="hang4")])
+
+    outcome = report.outcomes[0]
+    assert outcome.status is BatchRowStatus.ERROR
+    assert outcome.reason is ImportSkipReason.AMBIGUOUS
+    assert [c.id for c in outcome.candidates] == [40, 41]
 
 
 async def test_import_batch_skips_rows_already_queued_or_duplicated_in_file() -> None:

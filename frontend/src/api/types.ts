@@ -15,14 +15,14 @@ export type StudyItemSort = "due_asc" | "created_desc" | "stability_asc";
 
 /**
  * Filters for `GET /study-items`. Values within one field OR, different fields
- * AND. `due` is the shorthand for `due_to = now`; `hsk_level: "none"` selects
- * entries outside the HSK list.
+ * AND. `due` is the shorthand for `due_to = now`; `handwriting_level: "none"`
+ * selects words with no derivable handwriting level.
  */
 export interface StudyItemListQuery {
   due?: boolean;
   leech?: boolean;
   state?: SrsState[];
-  hsk_level?: (number | "none")[];
+  handwriting_level?: (number | "none")[];
   pos_tag?: string[];
   search?: string;
   due_from?: string; // ISO instant, inclusive
@@ -35,8 +35,28 @@ export interface DictionaryEntry {
   simplified: string;
   pinyin: string; // numbered, space-separated, e.g. "zhi1 dao4"
   definitions: string[];
-  hsk_level: number | null; // stamped from the HSK dataset; null outside HSK
-  pos_tags: string[]; // raw HSK POS tags
+  hsk_level: number | null; // official HSK 3.0 vocabulary level; null outside the official list
+  pos_tags: string[]; // community ICTCLAS POS tags
+  handwriting_level: number | null; // max character writing level; null when none has one
+}
+
+/** One sense of a dictionary word, enqueueable through its own entry id. */
+export interface DictionaryMeaning {
+  entry_id: number;
+  definitions: string[];
+}
+
+/**
+ * One dictionary search row: a word and one reading, with every meaning that
+ * shares them. Different readings of the same hanzi are separate rows.
+ */
+export interface DictionaryWord {
+  simplified: string;
+  pinyin: string; // numbered, space-separated
+  hsk_level: number | null;
+  pos_tags: string[];
+  handwriting_level: number | null;
+  meanings: DictionaryMeaning[];
 }
 
 /** An entry sharing at least one hanzi with the item's word. */
@@ -78,6 +98,9 @@ export interface StudyItem {
   // Derived on read: the item has 3+ `again` grades in its last 10 review-log
   // entries. False wherever the backend does not annotate it (e.g. reviews).
   is_leech: boolean;
+  // Per-character writing level for the word's characters; null for a character
+  // with no level. Populated on the study session, empty elsewhere.
+  character_writing_levels: Record<string, number | null>;
 }
 
 export type PriorityEdge = "front" | "back";
@@ -111,6 +134,11 @@ export interface BatchImportRowRequest {
 
 export type BatchRowStatus = "created" | "skipped" | "error";
 
+// Why an "error" row produced no item: a malformed row, a hanzi the dictionary
+// lacks, a genuine choice among several entries, or one entry stored under a
+// different reading (a single manual confirm, not a choice).
+export type BatchRowReason = "format" | "not_found" | "ambiguous" | "other_reading" | "duplicate";
+
 export interface BatchImportOutcome {
   row: number; // 1-based position in the submitted list
   hanzi: string;
@@ -118,8 +146,9 @@ export interface BatchImportOutcome {
   status: BatchRowStatus;
   study_item_id: number | null;
   detail: string | null;
-  // populated when `status` is "error" and more than one dictionary entry
-  // matched: pick one and POST it to /study-items to resolve the row.
+  reason: BatchRowReason | null;
+  // populated when `status` is "error" and the dictionary offers entries: pick
+  // one and POST it to /study-items to resolve the row.
   candidates: DictionaryEntry[];
 }
 
@@ -280,7 +309,7 @@ export interface VocabularyProfile {
 }
 
 export interface Proficiency {
-  coverage_by_level: Record<string, number>; // known / HSK-dataset total per level, 0..1
+  coverage_by_level: Record<string, number>; // known / official per-level total, 0..1
   estimated_level: number; // highest HSK level mastered contiguously (0 = pure beginner)
 }
 
@@ -360,4 +389,30 @@ export interface ReadingSummaryPage {
   total: number; // exact count of the matching set
   limit: number;
   offset: number;
+}
+
+/** The HanziHero credentials submitted once; they are never stored or echoed back. */
+export interface HanziHeroConnectRequest {
+  email_username: string;
+  password: string;
+}
+
+/** Whether a session is stored, when the account was connected, and when it last synced. */
+export interface HanziHeroStatus {
+  connected: boolean;
+  connected_at: string | null; // ISO instant, null while disconnected
+  last_synced_at: string | null; // ISO instant, null until the first sync
+}
+
+/**
+ * A sync run's tallies plus the per-row batch outcomes. `already_in_queue` counts
+ * rows skipped as duplicates (an idempotent re-sync); `unmatched` counts rows no
+ * dictionary entry resolved, each carrying candidate readings to inspect.
+ */
+export interface HanziHeroSyncResponse {
+  created: number;
+  already_in_queue: number;
+  unmatched: number;
+  last_synced_at: string; // ISO instant the run stamped
+  outcomes: BatchImportOutcome[];
 }
