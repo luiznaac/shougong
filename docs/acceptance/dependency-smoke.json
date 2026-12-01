@@ -1,0 +1,117 @@
+{
+  "manifest_version": 2,
+  "runbook": "docs/runbooks/acceptance.md",
+  "start_url": "http://localhost:8133/biblioteca?search=%E7%9F%A5%E9%81%93",
+  "intents": [
+    {
+      "id": "list-opens-item-detail",
+      "surface": "Browser",
+      "intent": "the Biblioteca list shows the pinned detail word and its row opens the item detail",
+      "anchor": { "by": "role", "role": "link", "name": "知道", "exact": true },
+      "expect": { "visible": true, "enabled": true },
+      "action": { "type": "click" },
+      "after": {
+        "anchor": { "by": "role", "role": "heading", "name": "to know", "exact": true },
+        "expect": { "visible": true }
+      },
+      "timeout_ms": 15000
+    },
+    {
+      "id": "detail-shows-trajectory",
+      "surface": "Browser",
+      "intent": "the item detail renders the FSRS trajectory panel for the seeded word",
+      "anchor": { "by": "role", "role": "heading", "name": "Trajetória", "exact": true },
+      "expect": { "visible": true }
+    },
+    {
+      "id": "detail-shows-readings",
+      "surface": "Browser",
+      "intent": "the item detail renders the readings panel filtered to the seeded word",
+      "anchor": { "by": "role", "role": "heading", "name": "Leituras com 知道", "exact": true },
+      "expect": { "visible": true }
+    },
+    {
+      "id": "detail-shows-related",
+      "surface": "Browser",
+      "intent": "the item detail renders the shared-character related entries panel",
+      "anchor": { "by": "role", "role": "heading", "name": "Relacionados", "exact": true },
+      "expect": { "visible": true }
+    },
+    {
+      "id": "open-add-workspace",
+      "surface": "Browser",
+      "intent": "the detail page navigates to the Biblioteca add workspace",
+      "anchor": { "by": "role", "role": "heading", "name": "to know", "exact": true },
+      "expect": { "visible": true },
+      "action": { "type": "navigate", "url": "http://localhost:8133/biblioteca/adicionar" },
+      "after": {
+        "anchor": {
+          "by": "role",
+          "role": "heading",
+          "name": "Adicionar à biblioteca",
+          "exact": true
+        },
+        "expect": { "visible": true }
+      },
+      "timeout_ms": 15000
+    },
+    {
+      "id": "dictionary-search-field",
+      "surface": "Browser",
+      "intent": "the add workspace exposes the dictionary search field",
+      "anchor": {
+        "by": "role",
+        "role": "searchbox",
+        "name": "Buscar no dicionário",
+        "exact": true
+      },
+      "expect": { "visible": true, "enabled": true }
+    },
+    {
+      "id": "dictionary-search-results",
+      "surface": "Browser",
+      "intent": "searching for 大学 returns its dictionary row with a ready enqueue control",
+      "anchor": {
+        "by": "role",
+        "role": "searchbox",
+        "name": "Buscar no dicionário",
+        "exact": true
+      },
+      "expect": { "visible": true, "enabled": true },
+      "action": { "type": "fill", "value": "大学" },
+      "after": {
+        "anchor": {
+          "by": "role",
+          "role": "button",
+          "name": "Adicionar · university",
+          "exact": true
+        },
+        "expect": { "visible": true, "enabled": true }
+      },
+      "timeout_ms": 15000
+    },
+    {
+      "id": "dictionary-enqueue",
+      "surface": "Browser",
+      "intent": "enqueuing a dictionary meaning flips its control from Adicionar to Na fila",
+      "anchor": {
+        "by": "role",
+        "role": "button",
+        "name": "Adicionar · university",
+        "exact": true
+      },
+      "expect": { "visible": true, "enabled": true },
+      "action": { "type": "click" },
+      "after": {
+        "anchor": {
+          "by": "role",
+          "role": "button",
+          "name": "Na fila · university",
+          "exact": true
+        },
+        "expect": { "visible": true, "enabled": false }
+      },
+      "timeout_ms": 15000
+    }
+  ]
+}
