@@ -42,3 +42,5 @@ Surfaces: **HTTP + Browser** — the FastAPI service and the React SPA.
 Run story: the local dev stack — MySQL in Docker, then the backend, then the Vite dev server.
 
 Runbook: [`docs/runbooks/acceptance.md`](docs/runbooks/acceptance.md) — boot commands, readiness probes, env and teardown, and the fold-aware visual rule. Browser `start_url`: `http://localhost:8133/`.
+
+Dependency smoke: [`docs/acceptance/dependency-smoke.json`](docs/acceptance/dependency-smoke.json) — the committed manifest for dependency-update triage (list → item detail, dictionary search → enqueue), run against the runbook's stack (the `seed:acceptance` fixture and the HanziHero stub it boots). Declared gap: reading generation is excluded — see the runbook.
