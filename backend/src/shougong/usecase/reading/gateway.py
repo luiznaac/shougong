@@ -12,6 +12,7 @@ from shougong.usecase.reading.model import (
     PartOfSpeech,
     ReadingFormat,
     ReadingRequest,
+    ReadingSummary,
     ReadingTopic,
     SavedReadingText,
 )
@@ -58,6 +59,12 @@ class IReadingTextGateway(Protocol):
         """Model ids the backing proxy currently exposes, sorted."""
         ...
 
+    def model_label(self, requested: str) -> str:
+        """The bounded `gen_ai.request.model` label: `requested` when the
+        gateway's cached proxy model list contains it, else `_OTHER`. Reads the
+        cache only — it never performs I/O, so generation never waits on the list."""
+        ...
+
     async def generate(
         self,
         *,
@@ -84,6 +91,16 @@ class IReadingHistoryRepository(Protocol):
 
     async def list(self, *, limit: int, offset: int) -> list[SavedReadingText]:
         """Most recently generated first."""
+        ...
+
+    async def get(self, reading_id: int) -> SavedReadingText | None: ...
+
+    async def list_summaries(
+        self, *, limit: int, offset: int, match_text: str | None = None
+    ) -> tuple[Sequence[ReadingSummary], int]:
+        """Summary rows, newest first, plus the exact total of the matching set.
+        With `match_text`, only readings containing that word token are counted
+        and each row carries its match snippet."""
         ...
 
 

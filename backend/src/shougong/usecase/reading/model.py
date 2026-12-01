@@ -15,14 +15,46 @@ from enum import StrEnum
 from shougong.usecase.commons.exceptions import DomainError
 
 
+class ReadingFailureCode(StrEnum):
+    """The bounded failure class a reading-generation error carries.
+
+    The HTTP boundary maps it to a 502 and puts it on the record as
+    `error.type`; an unclassified failure falls to `_OTHER`."""
+
+    TIMEOUT = "timeout"
+    GATEWAY_UNREACHABLE = "gateway_unreachable"
+    GATEWAY_RATE_LIMITED = "gateway_rate_limited"
+    GATEWAY_HTTP_ERROR = "gateway_http_error"
+    NO_TOOL_CALL = "no_tool_call"
+    MALFORMED_TOOL_CALL = "malformed_tool_call"
+    EMPTY_TEXT = "empty_text"
+    OTHER = "_OTHER"
+
+
 class ReadingGenerationError(DomainError):
-    """The AI gateway failed to produce usable text."""
+    """The AI gateway failed to produce usable text.
+
+    `message` is a bounded, static description — never upstream body text or an
+    echo — and `code` is the bounded failure class. The log pipeline keeps
+    `exception.type`/`.stacktrace` for this class and drops `.message`, since an
+    upstream echo could otherwise carry prompt or response text."""
+
+    suppress_log_message = True
+
+    def __init__(self, message: str, code: ReadingFailureCode = ReadingFailureCode.OTHER) -> None:
+        super().__init__(message)
+        self.code = code
 
 
 class ReadingFormat(StrEnum):
     PARAGRAPH = "paragraph"
     SENTENCES = "sentences"
     DIALOGUE = "dialogue"
+
+
+# The bounded `gen_ai.request.model` label for a model the proxy's cached list
+# does not contain — a caller-supplied id never becomes a metric dimension.
+OTHER_MODEL_LABEL = "_OTHER"
 
 
 class PartOfSpeech(StrEnum):
@@ -149,3 +181,40 @@ class SavedReadingText:
     request: ReadingRequest
     reading: GeneratedReading
     created_at: datetime
+
+
+@dataclass(frozen=True, slots=True)
+class ReadingMatch:
+    """The context around the first occurrence of a filtered word: the token
+    slice (punctuation included) up to 12 tokens each side, clamped to the
+    article edges."""
+
+    before: str
+    hit: str
+    after: str
+
+
+@dataclass(frozen=True, slots=True)
+class ReadingSummary:
+    """One row of the reading-history list. Deliberately token-free: the full
+    reading is fetched by id when the client opens it."""
+
+    id: int
+    format: ReadingFormat
+    topic: str | None
+    topic_generated: bool
+    model: str
+    extra_word_count: int
+    token_count: int
+    attempt_count: int
+    created_at: datetime
+    preview: str  # first 48 characters of the concatenated token text
+    match: ReadingMatch | None  # set only when the list is filtered by entry_id
+
+
+@dataclass(frozen=True, slots=True)
+class ReadingSummaryPage:
+    items: tuple[ReadingSummary, ...]
+    total: int
+    limit: int
+    offset: int

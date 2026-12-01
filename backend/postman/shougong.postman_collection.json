@@ -1,11 +1,11 @@
 {
   "info": {
     "name": "shougong",
-    "description": "Chinese handwriting SRS trainer. Covers every implemented endpoint.\n\nSet the `baseUrl` collection variable (default http://localhost:8080).\n\nEndpoints: dictionary lookup, the study queue, and the review loop (grade a due item, FSRS reschedules it, history is kept). The dictionary auto-populates from CC-CEDICT on first startup (once), so search results appear a few seconds after the app boots.",
+    "description": "Chinese handwriting SRS trainer. Covers every implemented endpoint.\n\nSet the `baseUrl` collection variable (default http://localhost:8130).\n\nEndpoints: dictionary lookup, the study queue, and the review loop (grade a due item, FSRS reschedules it, history is kept). The dictionary auto-populates from CC-CEDICT on first startup (once), so search results appear a few seconds after the app boots.",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "variable": [
-    { "key": "baseUrl", "value": "http://localhost:8080", "type": "string" },
+    { "key": "baseUrl", "value": "http://localhost:8130", "type": "string" },
     { "key": "dictionaryEntryId", "value": "1", "type": "string" },
     { "key": "studyItemId", "value": "1", "type": "string" }
   ],
@@ -172,6 +172,52 @@
               ]
             },
             "description": "The item's grades, newest first. 404 if the item is unknown."
+          }
+        },
+        {
+          "name": "Pin a study item",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"position\": \"front\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/study-items/{{studyItemId}}/priority",
+              "host": ["{{baseUrl}}"],
+              "path": ["study-items", "{{studyItemId}}", "priority"]
+            },
+            "description": "Pin a learning item to the front or back of the lesson queue, or move an already-pinned item to the other edge (upsert). 200 with the updated item, 404 if the item is unknown, 409 if its card is not learning."
+          }
+        },
+        {
+          "name": "Unpin a study item",
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/study-items/{{studyItemId}}/priority",
+              "host": ["{{baseUrl}}"],
+              "path": ["study-items", "{{studyItemId}}", "priority"]
+            },
+            "description": "Unpin an item — 204 whether or not it was pinned, 404 only if the item is unknown."
+          }
+        },
+        {
+          "name": "Get a study session",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/study/session?kind=lesson",
+              "host": ["{{baseUrl}}"],
+              "path": ["study", "session"],
+              "query": [
+                { "key": "kind", "value": "lesson", "description": "lesson | review (required)" }
+              ]
+            },
+            "description": "One request's selection in presentation order: {session_id, kind, items}. Lessons are learning cards (pinned block first, unshuffled; remainder shuffled); reviews are due non-learning cards, fully shuffled. 422 for a missing or unknown kind."
           }
         },
         {

@@ -13,6 +13,14 @@ dependencies = [
     "httpx>=0.28",
     "anyio>=4.7",
     "structlog>=24.4",
+    "opentelemetry-api>=1.45.2",
+    "opentelemetry-sdk>=1.45.2",
+    "opentelemetry-exporter-otlp-proto-http>=1.45.2",
+    "opentelemetry-instrumentation-fastapi>=0.66b2",
+    "opentelemetry-instrumentation-httpx>=0.66b2",
+    "opentelemetry-instrumentation-sqlalchemy>=0.66b2",
+    "opentelemetry-instrumentation-system-metrics>=0.66b2",
+    "opentelemetry-instrumentation-logging>=0.66b2",
     "fsrs>=6.3,<7",
     "tzdata>=2026.3",
     "jieba>=0.42",
@@ -56,13 +64,17 @@ test = "pytest"
 # `check` mirrors the Kotlin `test` task: it does NOT run the Docker-backed
 # integration suite. CI runs `test` (full) because the runner has a daemon.
 check = ["lint", "format-check", "typecheck", "contracts", "test-unit"]
-run = "uvicorn shougong.application.boot:app --reload --port 8080"
+run = "python -m shougong.application.boot"
 
 # ---------------------------------------------------------------------------
 # Database migrations (Alembic) — see backend/AGENTS.md.
 # ---------------------------------------------------------------------------
 migrate = "python scripts/migrate.py"
 "migrate:generate" = "alembic revision --autogenerate"
+# Dev-only acceptance fixture (docs/runbooks/acceptance.md). Never runs in
+# production; the acceptance package is excluded from the image.
+"seed:acceptance" = "python -m shougong.acceptance.fixture"
+"stub:hanzihero" = "python -m shougong.acceptance.hanzihero_stub"
 
 # ---------------------------------------------------------------------------
 # Lint / format — Ruff replaces Detekt + detekt-formatting.
@@ -145,7 +157,7 @@ type = "layers"
 containers = ["shougong"]
 layers = [
     "application",
-    "(httpapi) (persistence) (gateway) (srs) (segmentation)",
+    "(httpapi) (persistence) (gateway) (srs) (segmentation) (randomization)",
     "usecase",
 ]
 
