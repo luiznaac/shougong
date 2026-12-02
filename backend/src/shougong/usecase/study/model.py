@@ -7,7 +7,7 @@ copying its fields.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from enum import StrEnum
@@ -19,6 +19,31 @@ from shougong.usecase.srs.model import SrsCard, SrsReviewLog, SrsState
 # rows to this ceiling so it never exceeds the manual import's limit.
 BATCH_IMPORT_LIMIT = 1000
 
+# A study item's learner-authored synonyms: at most this many, each this long,
+# after trimming and case-insensitive dedupe.
+MAX_SYNONYMS = 50
+MAX_SYNONYM_LENGTH = 60
+
+
+def normalise_synonyms(synonyms: Sequence[str]) -> tuple[str, ...]:
+    """Trim each entry, drop blanks and dedupe case-insensitively, keeping order.
+
+    The surviving entry is the first-seen spelling; a later duplicate that differs
+    only by case or surrounding whitespace is dropped.
+    """
+    seen: set[str] = set()
+    normalised: list[str] = []
+    for raw in synonyms:
+        value = raw.strip()
+        if not value:
+            continue
+        key = value.casefold()
+        if key in seen:
+            continue
+        seen.add(key)
+        normalised.append(value)
+    return tuple(normalised)
+
 
 @dataclass(frozen=True, slots=True)
 class StudyItem:
@@ -26,6 +51,8 @@ class StudyItem:
     entry: DictionaryEntry
     card: SrsCard
     created_at: datetime
+    # Learner-authored alternate glosses, in entry order; empty by default.
+    synonyms: tuple[str, ...] = ()
     # Opaque display-ordering key; `None` when the item is not pinned. Never render raw.
     priority_position: int | None = None
     # Per-character writing level for the word's characters (None for a character

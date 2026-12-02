@@ -155,6 +155,7 @@ One row per dictionary entry the learner has queued; unique on `entry_id`. The F
 - `card_state`: `1=Learning`, `2=Review`, `3=Relearning`.
 - `card_stability` (days) and `card_difficulty` are FSRS parameters.
 - Due times are stored as naive UTC and snapped to the configured timezone's midnight by `DayBoundaryEngine`.
+- `synonyms` is a JSON array of the learner's free-text alternate glosses, in entry order, defaulting to empty (migration `0011_study_item_synonyms`). It lives on the study item, not the dictionary entry, so homograph readings keep separate lists.
 
 ### `review_log`
 

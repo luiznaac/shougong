@@ -18,6 +18,10 @@ class InvalidArgumentError(DomainError):
     pass
 
 
+class ValidationError(DomainError):
+    """A caller-supplied value violates a domain rule (e.g. a list cap)."""
+
+
 class ConflictError(DomainError):
     """The request conflicts with the current state (e.g. a duplicate)."""
 

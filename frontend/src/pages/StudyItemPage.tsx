@@ -7,6 +7,7 @@ import { WordLevels } from "../components/HskChip.tsx";
 import { ItemBadges } from "../components/ItemBadges.tsx";
 import { ItemPrioritySection } from "../components/ItemPrioritySection.tsx";
 import { ItemReadings } from "../components/ItemReadings.tsx";
+import { ItemSynonyms } from "../components/ItemSynonyms.tsx";
 import { ItemTrajectoryChart } from "../components/ItemTrajectoryChart.tsx";
 import { Panel } from "../components/Panel.tsx";
 import { Pinyin } from "../components/Pinyin.tsx";
@@ -82,6 +83,8 @@ export function StudyItemPage() {
       {isDesktop ? (
         <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_300px]">
           <div className="min-w-0 space-y-4">
+            <ItemSynonyms item={studyItem} />
+
             <TrajectoryPanel history={history} layout="desktop" />
 
             <Panel title={readingsTitle}>
@@ -102,6 +105,8 @@ export function StudyItemPage() {
       ) : (
         <div className="space-y-3">
           <ItemPrioritySection item={studyItem} variant="compact" />
+
+          <ItemSynonyms item={studyItem} />
 
           <Panel title="Ordem dos traços">
             <StrokePlayer word={word} sizePx={104} />

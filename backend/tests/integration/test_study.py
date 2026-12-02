@@ -11,6 +11,7 @@ from shougong.gateway.dictionary.cedict_source import parse_cedict
 from shougong.persistence.dictionary.repository import DictionaryRepository
 from shougong.usecase.dictionary.service import DictionaryService
 from shougong.usecase.dictionary.telemetry import DictionaryTelemetry
+from shougong.usecase.study.model import MAX_SYNONYMS
 from tests.fixtures import FakeCedictSource
 
 
@@ -284,3 +285,56 @@ async def test_the_import_policy_keeps_a_variant_only_character_searchable(
     response = await client.get("/dictionary-entries", params={"q": "㑳"})
 
     assert response.json()["total"] == 1
+
+
+async def test_set_synonyms_normalises_and_returns_the_updated_item(
+    container: Container, client: httpx.AsyncClient
+) -> None:
+    entry_id = await _seed_entry(container)
+    created = (await client.post("/study-items", json={"dictionary_entry_id": entry_id})).json()
+    assert created["synonyms"] == []
+
+    response = await client.put(
+        f"/study-items/{created['id']}/synonyms",
+        json={"synonyms": ["  to study ", "", "TO STUDY", "aprender"]},
+    )
+
+    assert response.status_code == 200
+    assert response.json()["synonyms"] == ["to study", "aprender"]
+
+    detail = await client.get(f"/study-items/{created['id']}")
+    assert detail.json()["synonyms"] == ["to study", "aprender"]
+
+    page = await client.get("/study-items")
+    assert page.json()["items"][0]["synonyms"] == ["to study", "aprender"]
+
+    session = await client.get("/study/session", params={"kind": "lesson"})
+    assert session.json()["items"][0]["synonyms"] == ["to study", "aprender"]
+
+
+async def test_set_synonyms_replaces_the_whole_list(container: Container, client: httpx.AsyncClient) -> None:
+    entry_id = await _seed_entry(container)
+    item = (await client.post("/study-items", json={"dictionary_entry_id": entry_id})).json()
+    await client.put(f"/study-items/{item['id']}/synonyms", json={"synonyms": ["a", "b"]})
+
+    replaced = await client.put(f"/study-items/{item['id']}/synonyms", json={"synonyms": ["c"]})
+
+    assert replaced.json()["synonyms"] == ["c"]
+
+
+async def test_set_synonyms_over_the_cap_is_422(container: Container, client: httpx.AsyncClient) -> None:
+    entry_id = await _seed_entry(container)
+    item = (await client.post("/study-items", json={"dictionary_entry_id": entry_id})).json()
+
+    response = await client.put(
+        f"/study-items/{item['id']}/synonyms",
+        json={"synonyms": [f"sin{i}" for i in range(MAX_SYNONYMS + 1)]},
+    )
+
+    assert response.status_code == 422
+
+
+async def test_set_synonyms_unknown_item_is_404(container: Container, client: httpx.AsyncClient) -> None:
+    response = await client.put("/study-items/999999/synonyms", json={"synonyms": ["a"]})
+
+    assert response.status_code == 404

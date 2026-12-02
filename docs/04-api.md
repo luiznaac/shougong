@@ -39,6 +39,7 @@ All routes live under the FastAPI app; in the Docker deployment nginx exposes th
 | `GET` | `/study-items/{item_id}/reviews` | Grade history, newest first |
 | `POST` | `/study-items/{item_id}/priority` | Pin a learning item front/back, or move it to the other edge (upsert) |
 | `DELETE` | `/study-items/{item_id}/priority` | Unpin an item (`204`, idempotent) |
+| `PUT` | `/study-items/{item_id}/synonyms` | Replace the item's synonym list (normalised; `422` over the cap) |
 | `GET` | `/study/session?kind=lesson\|review` | One request's lesson or review selection, in presentation order |
 | `GET` | `/study-items/{item_id}/history` | Card-state snapshot trail, newest first |
 | `GET` | `/study-items/history/learning-to-review` | Every learning -> review graduation row, newest first |
@@ -175,12 +176,15 @@ level plays no part in the ordering.
     "last_review": null
   },
   "created_at": "2026-09-11T12:00:00Z",
+  "synonyms": ["estudar", "aprender"],
   "priority_position": null,
   "is_leech": false
 }
 ```
 
 `card.state` is one of `learning | review | relearning`.
+
+`synonyms` is the learner-authored alternate-gloss list, in entry order; empty by default. It is carried on every read (list, page, detail and session).
 
 `priority_position` is a nullable signed integer — an **opaque** display-ordering key, never rendered raw. It is `null` when the item is not pinned.
 
@@ -189,6 +193,10 @@ level plays no part in the ordering.
 Request: `{ "position": "front" | "back" }`. The endpoint is an upsert: it creates the pin or moves an already-pinned item to the requested edge, and answers `200` with the updated `StudyItemResponse`. `404` for an unknown item, `409` for an item whose card is not `learning`. `DELETE` answers `204` whether or not the item was pinned, and `404` only for an unknown item.
 
 Priority is learning-only. Graduating an item from `learning` into `review` deletes its pin in the same transaction as the card update.
+
+### Synonyms
+
+Request: `{ "synonyms": ["to study", "aprender"] }`. The endpoint replaces the item's whole list in one call, so add and remove are both "set the list". The server trims each entry, drops blanks, dedupes case-insensitively preserving first-seen order, and enforces a cap (50 entries, 60 characters each). It answers `200` with the updated `StudyItemResponse`; an over-cap list is `422` and an unknown item is `404`. Synonyms are stored per study item, so homograph readings keep their own.
 
 ### Study session
 
