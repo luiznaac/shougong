@@ -1,8 +1,17 @@
-import { useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useCharacterStrokes } from "../api/queries.ts";
 import { keyedOccurrences } from "../lib/occurrenceKeys.ts";
 import { Skeleton } from "./Skeleton.tsx";
 import { StrokeGlyph } from "./StrokeGlyph.tsx";
+
+/** Whether a key event landed in a text field, where the player must not act. */
+function isTypingTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false;
+  if (target.tagName === "INPUT" || target.tagName === "TEXTAREA") return true;
+  if (target.isContentEditable) return true;
+  const editable = target.closest("[contenteditable]");
+  return editable !== null && editable.getAttribute("contenteditable") !== "false";
+}
 
 /**
  * The shared stroke player: exactly one character in a fixed square viewer,
@@ -10,6 +19,11 @@ import { StrokeGlyph } from "./StrokeGlyph.tsx";
  * ◀ ▶ stepping through that character's strokes. The box is sized from the
  * caller alone, so switching characters never resizes it. The item page is its
  * first consumer; practice adopts the same shape later.
+ *
+ * While mounted, `D`/`A` step forward/back through the active character's
+ * strokes and `S`/`W` step to the next/previous character, clamped at the ends.
+ * The listener is ignored inside text fields and only calls `preventDefault`
+ * when it actually moves, so it never hijacks page scrolling.
  */
 export function StrokePlayer({
   word,
@@ -35,6 +49,56 @@ export function StrokePlayer({
     setActiveIdx(index);
     setRevealed(0);
   };
+
+  const stepStroke = useCallback(
+    (delta: number) =>
+      setRevealed((current) => {
+        const bounded = Math.min(current, total);
+        return Math.max(0, Math.min(total, bounded + delta));
+      }),
+    [total],
+  );
+
+  const stepCharacter = useCallback(
+    (delta: number) => {
+      setActiveIdx((current) => Math.max(0, Math.min(chars.length - 1, current + delta)));
+      setRevealed(0);
+    },
+    [chars.length],
+  );
+
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.repeat || event.metaKey || event.ctrlKey || event.altKey) return;
+      if (isTypingTarget(event.target)) return;
+      switch (event.key.toLowerCase()) {
+        case "d":
+          if (shown >= total) return;
+          event.preventDefault();
+          stepStroke(1);
+          return;
+        case "a":
+          if (shown <= 0) return;
+          event.preventDefault();
+          stepStroke(-1);
+          return;
+        case "s":
+          if (activeIdx >= chars.length - 1) return;
+          event.preventDefault();
+          stepCharacter(1);
+          return;
+        case "w":
+          if (activeIdx <= 0) return;
+          event.preventDefault();
+          stepCharacter(-1);
+          return;
+        default:
+          return;
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [shown, total, activeIdx, chars.length, stepStroke, stepCharacter]);
 
   return (
     <div className={`flex flex-col items-center gap-2 ${className}`}>
@@ -75,7 +139,7 @@ export function StrokePlayer({
       <div className="flex items-center gap-1.5 rounded-full bg-slate-950/50 px-1.5 py-1 text-[11px] text-slate-300 ring-1 ring-white/10">
         <button
           type="button"
-          onClick={() => setRevealed((current) => Math.max(0, Math.min(current, total) - 1))}
+          onClick={() => stepStroke(-1)}
           disabled={shown === 0}
           aria-label="Traço anterior"
           className="grid h-11 w-11 place-items-center rounded-lg text-slate-300 transition-colors hover:bg-white/10 motion-reduce:transition-none disabled:opacity-30"
@@ -85,7 +149,7 @@ export function StrokePlayer({
         <span className="tabular-nums">{counter}</span>
         <button
           type="button"
-          onClick={() => setRevealed((current) => Math.min(total, Math.min(current, total) + 1))}
+          onClick={() => stepStroke(1)}
           disabled={shown === total}
           aria-label="Próximo traço"
           className="grid h-11 w-11 place-items-center rounded-lg text-slate-300 transition-colors hover:bg-white/10 motion-reduce:transition-none disabled:opacity-30"
