@@ -1,0 +1,542 @@
+<!doctype html>
+<!--
+  THROWAWAY PROTOTYPE — do not ship.
+
+  Question: "What should the practice band's fixed 3-line meaning area look like,
+  now that custom synonyms also appear in it?"
+
+  Three structurally different variants, switchable via ?variant=A|B|C and the
+  floating bottom bar. Toggle short/long meaning, with/without synonyms, and
+  mobile/desktop width to see that the instruction strip never moves. The real
+  band lives in frontend/src/components/PracticeBand.tsx (Quiz stage); this mock
+  reproduces its colours and rhythm with plain CSS so it runs with no install.
+-->
+<html lang="pt-BR">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>PROTÓTIPO — faixa de prática (bloco de significados)</title>
+    <style>
+      :root {
+        --accent-500: #e3116c;
+        --tone-1: #fb7185;
+        --tone-3: #38bdf8;
+        --sans: "Inter", ui-sans-serif, system-ui, -apple-system, sans-serif;
+        --hanzi: "Noto Sans SC", "Noto Sans CJK SC", ui-sans-serif, sans-serif;
+      }
+      * { box-sizing: border-box; }
+      html, body { margin: 0; }
+      body {
+        min-height: 100dvh;
+        background: #020617;
+        color: #e2e8f0;
+        font-family: var(--sans);
+        -webkit-font-smoothing: antialiased;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        padding: 96px 16px 120px;
+      }
+
+      /* ---------- prototype-only chrome ---------- */
+      .p-note {
+        width: min(100%, 760px);
+        margin-bottom: 14px;
+        font-size: 12px;
+        line-height: 1.5;
+        color: #94a3b8;
+      }
+      .p-note b { color: #cbd5e1; }
+      .p-controls {
+        position: fixed;
+        top: 12px;
+        left: 12px;
+        z-index: 50;
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+        padding: 10px 12px;
+        border-radius: 14px;
+        background: rgba(2, 6, 23, 0.9);
+        border: 1px solid rgba(148, 163, 184, 0.25);
+        box-shadow: 0 10px 30px rgba(0, 0, 0, 0.5);
+        font-size: 11px;
+        max-width: calc(100vw - 24px);
+      }
+      .p-controls h1 {
+        margin: 0 0 2px;
+        font-size: 10px;
+        letter-spacing: 0.14em;
+        text-transform: uppercase;
+        color: #f472b6;
+        font-weight: 700;
+      }
+      .p-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+      .p-row > span { color: #64748b; min-width: 74px; }
+      .seg { display: inline-flex; border-radius: 8px; overflow: hidden; border: 1px solid rgba(148,163,184,.25); }
+      .seg button {
+        border: 0;
+        background: transparent;
+        color: #94a3b8;
+        font: inherit;
+        padding: 4px 8px;
+        cursor: pointer;
+      }
+      .seg button[aria-pressed="true"] { background: #1e293b; color: #f8fafc; }
+
+      .switcher {
+        position: fixed;
+        bottom: 16px;
+        left: 50%;
+        transform: translateX(-50%);
+        z-index: 50;
+        display: flex;
+        align-items: center;
+        gap: 4px;
+        padding: 6px;
+        border-radius: 999px;
+        background: rgba(15, 23, 42, 0.96);
+        border: 1px solid rgba(244, 114, 182, 0.5);
+        box-shadow: 0 12px 36px rgba(0, 0, 0, 0.6);
+        color: #f8fafc;
+      }
+      .switcher button {
+        border: 0;
+        background: rgba(255, 255, 255, 0.06);
+        color: inherit;
+        width: 34px;
+        height: 34px;
+        border-radius: 999px;
+        cursor: pointer;
+        font-size: 16px;
+        line-height: 1;
+      }
+      .switcher button:hover { background: rgba(255, 255, 255, 0.14); }
+      .switcher .label {
+        min-width: 190px;
+        text-align: center;
+        font-size: 11px;
+        letter-spacing: 0.02em;
+        padding: 0 6px;
+      }
+      .switcher .label b { color: #f472b6; }
+      .switcher .keys { font-size: 9px; color: #64748b; display: block; margin-top: 1px; }
+
+      /* ---------- the quiz stage (bounded like DesktopStage 720px) ---------- */
+      .stage {
+        width: 100%;
+        max-width: 720px;
+        border-radius: 28px;
+        overflow: hidden;
+        background: #020617;
+        border: 1px solid rgba(255, 255, 255, 0.1);
+        box-shadow: 0 20px 60px rgba(0, 0, 0, 0.55);
+      }
+      .stage.desktop { max-width: 720px; }
+      .stage.mobile { max-width: 390px; }
+
+      .band {
+        background: linear-gradient(180deg, #7c3aed, #5b21b6);
+        color: #fff;
+        padding: 20px 28px 28px;
+      }
+      .stage.mobile .band { padding: 16px 16px 22px; }
+
+      .band-top {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        font-size: 13px;
+      }
+      .stage.mobile .band-top { font-size: 11px; }
+      .sair { color: rgba(255, 255, 255, 0.8); }
+      .mode-pill {
+        border-radius: 999px;
+        background: rgba(2, 6, 23, 0.3);
+        padding: 4px 10px;
+        font-size: 10px;
+        font-weight: 600;
+        letter-spacing: 0.12em;
+        text-transform: uppercase;
+        box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.2);
+      }
+      .counters {
+        margin-left: auto;
+        display: flex;
+        gap: 14px;
+        color: rgba(255, 255, 255, 0.85);
+        font-variant-numeric: tabular-nums;
+      }
+
+      .segments { display: flex; gap: 4px; margin-top: 12px; }
+      .segments span { height: 4px; flex: 1; border-radius: 999px; background: rgba(255, 255, 255, 0.45); }
+      .segments span.done { background: #dd0093; }
+      .segments span.todo { background: rgba(255, 255, 255, 0.12); }
+
+      .band-center {
+        margin-top: 20px;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 12px;
+      }
+      .pinyin-wrap {
+        border-radius: 999px;
+        background: rgba(2, 6, 23, 0.45);
+        padding: 6px 20px;
+      }
+      .pinyin { font-size: 28px; font-weight: 500; }
+      .stage.mobile .pinyin { font-size: 20px; }
+      .glyph {
+        width: 132px;
+        height: 132px;
+        border-radius: 16px;
+        background: rgba(2, 6, 23, 0.4);
+        box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.12);
+        display: grid;
+        place-items: center;
+        font-family: var(--hanzi);
+        font-size: 84px;
+        line-height: 1;
+        color: #fff;
+      }
+      .stage.mobile .glyph { width: 104px; height: 104px; font-size: 64px; }
+      .levels {
+        border-radius: 999px;
+        background: rgba(2, 6, 23, 0.35);
+        padding: 4px 12px;
+        font-size: 11px;
+        color: rgba(255, 255, 255, 0.85);
+        display: flex;
+        gap: 8px;
+      }
+
+      /* ---------- the meaning block: fixed 3-line height in every variant ---------- */
+      .meaning {
+        width: 100%;
+        /* exactly three lines tall — never grows or shrinks */
+        height: calc(var(--lh) * 3);
+        position: relative;
+        overflow: hidden;
+        font-size: 14px;
+        line-height: var(--lh);
+        --lh: 21px;
+      }
+      .stage.desktop .meaning { font-size: 18px; --lh: 27px; }
+      .stage.mobile .meaning { font-size: 14px; --lh: 21px; }
+
+      .clamp3 {
+        display: -webkit-box;
+        -webkit-box-orient: vertical;
+        -webkit-line-clamp: 3;
+        overflow: hidden;
+      }
+      .clamp2 {
+        display: -webkit-box;
+        -webkit-box-orient: vertical;
+        -webkit-line-clamp: 2;
+        overflow: hidden;
+      }
+      .syn { color: rgba(255, 255, 255, 0.68); }
+
+      /* Variant A — single centred flowing paragraph, drop shadow like the real band */
+      .varA { display: flex; align-items: center; justify-content: center; }
+      .varA p {
+        margin: 0;
+        width: 100%;
+        max-width: 42ch;
+        text-align: center;
+        font-weight: 600;
+        text-shadow: 0 1px 2px rgba(0, 0, 0, 0.25);
+      }
+      .varA .sep { color: rgba(255, 255, 255, 0.45); }
+
+      /* Variant B — left editorial: 2 lines of definitions + 1 dim synonyms line */
+      .varB {
+        display: flex;
+        flex-direction: column;
+        justify-content: center;
+        gap: 2px;
+        padding-left: 2px;
+      }
+      .varB .defs { margin: 0; font-weight: 600; }
+      .varB .synRow {
+        margin: 0;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        color: rgba(255, 255, 255, 0.62);
+        font-size: 0.86em;
+      }
+      .varB .synRow em { color: rgba(255, 255, 255, 0.9); font-style: normal; font-weight: 600; }
+
+      /* Variant C — 2 centred lines of definitions + a fixed, clipped synonym-chip row */
+      .varC {
+        display: flex;
+        flex-direction: column;
+        justify-content: center;
+        gap: 6px;
+      }
+      .varC .defs {
+        margin: 0;
+        text-align: center;
+        font-weight: 600;
+        max-width: 40ch;
+        align-self: center;
+      }
+      .varC .chips {
+        display: flex;
+        gap: 6px;
+        justify-content: center;
+        overflow: hidden;
+        flex-wrap: nowrap;
+      }
+      .varC .chip {
+        flex: 0 0 auto;
+        font-size: 0.72em;
+        line-height: 1;
+        padding: 4px 9px;
+        border-radius: 999px;
+        background: rgba(255, 255, 255, 0.14);
+        box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.18);
+        white-space: nowrap;
+      }
+
+      /* ---------- instruction strip + middle, below the band ---------- */
+      .strip-wrap { display: flex; justify-content: center; margin-top: -18px; position: relative; z-index: 2; }
+      .strip {
+        border-radius: 999px;
+        background: #1e293b;
+        box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.1);
+        padding: 6px 16px;
+        font-size: 12px;
+        font-weight: 500;
+        color: #f1f5f9;
+        display: flex;
+        align-items: center;
+        gap: 6px;
+      }
+      .middle {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 10px;
+        padding: 26px 24px 30px;
+        color: #94a3b8;
+        font-size: 12px;
+        text-align: center;
+      }
+      .middle .fake-cards { display: flex; gap: 10px; }
+      .middle .fake-cards span {
+        width: 46px;
+        height: 46px;
+        border-radius: 10px;
+        background: #1e293b;
+        box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.1);
+      }
+    </style>
+  </head>
+  <body>
+    <section class="p-controls" aria-label="Controles do protótipo">
+      <h1>Protótipo · não é produção</h1>
+      <div class="p-row">
+        <span>Significado</span>
+        <div class="seg" data-group="length">
+          <button data-value="short">curto</button>
+          <button data-value="long">longo</button>
+        </div>
+      </div>
+      <div class="p-row">
+        <span>Sinônimos</span>
+        <div class="seg" data-group="synonyms">
+          <button data-value="none">nenhum</button>
+          <button data-value="some">vários</button>
+        </div>
+      </div>
+      <div class="p-row">
+        <span>Largura</span>
+        <div class="seg" data-group="device">
+          <button data-value="mobile">mobile</button>
+          <button data-value="desktop">desktop</button>
+        </div>
+      </div>
+    </section>
+
+    <p class="p-note">
+      <b>Pergunta:</b> como o bloco de significados (definições + sinônimos livres) deve parecer,
+      agora com altura fixa de 3 linhas? Troque de variante no rodapé (ou com ← →) e alterne
+      curto/longo: o bloco nunca muda de altura e a faixa de instrução fica sempre visível.
+    </p>
+
+    <main class="stage desktop" id="stage" aria-live="polite"></main>
+
+    <div class="switcher" role="navigation" aria-label="Variantes do protótipo">
+      <button id="prev" aria-label="Variante anterior">←</button>
+      <span class="label">
+        <b id="variantKey">A</b> · <span id="variantName"></span>
+        <span class="keys">use ← → para alternar</span>
+      </span>
+      <button id="next" aria-label="Próxima variante">→</button>
+    </div>
+
+    <script>
+      const VARIANTS = [
+        { key: "A", name: "Clamp único (centrado)" },
+        { key: "B", name: "Editorial (defs + sinônimos)" },
+        { key: "C", name: "Chips de sinônimos" },
+      ];
+
+      const DATA = {
+        hanzi: "手",
+        pinyin: [
+          { text: "shǒu", tone: "var(--tone-3)" },
+          { text: "gōng", tone: "var(--tone-1)" },
+        ],
+        short: {
+          defs: ["adulto"],
+          syns: [],
+        },
+        long: {
+          defs: [
+            "handmade",
+            "made by hand",
+            "handwork",
+            "by hand",
+            "done by hand",
+            "handicraft",
+            "handiwork",
+          ],
+          syns: ["manual", "feito à mão", "手工制作", "artesanal"],
+        },
+      };
+
+      const params = new URLSearchParams(location.search);
+      const state = {
+        variant: (params.get("variant") || "A").toUpperCase(),
+        length: params.get("length") || "long",
+        synonyms: params.get("synonyms") || "some",
+        device: params.get("device") || "desktop",
+      };
+      if (!VARIANTS.some((v) => v.key === state.variant)) state.variant = "A";
+
+      // ---- meaning-block fragments (the thing under review) ----
+      function meaningA(defs, syns) {
+        const joined = defs.map((d) => `<span>${d}</span>`).join('<span class="sep"> · </span>');
+        const synPart = syns.length
+          ? `<span class="sep"> · </span><span class="syn">${syns.map((s) => `<span>${s}</span>`).join('<span class="sep"> · </span>')}</span>`
+          : "";
+        return `<div class="meaning varA"><p class="clamp3">${joined}${synPart}</p></div>`;
+      }
+
+      function meaningB(defs, syns) {
+        const synRow = syns.length
+          ? `<p class="synRow"><em>≈</em> ${syns.join(" · ")}</p>`
+          : "";
+        return `<div class="meaning varB">
+          <p class="defs ${syns.length ? "clamp2" : "clamp3"}">${defs.join(" · ")}</p>
+          ${synRow}
+        </div>`;
+      }
+
+      function meaningC(defs, syns) {
+        const chips = syns.length
+          ? `<div class="chips">${syns.map((s) => `<span class="chip">${s}</span>`).join("")}</div>`
+          : "";
+        return `<div class="meaning varC">
+          <p class="defs ${syns.length ? "clamp2" : "clamp3"}">${defs.join(" · ")}</p>
+          ${chips}
+        </div>`;
+      }
+
+      const MEANING = { A: meaningA, B: meaningB, C: meaningC };
+
+      function render() {
+        const stage = document.getElementById("stage");
+        const source = DATA[state.length];
+        const syns = state.synonyms === "some" ? source.syns : [];
+        const defs = source.defs;
+
+        stage.className = "stage " + state.device;
+
+        const pinyin = DATA.pinyin
+          .map((p) => `<span style="color:${p.tone}">${p.text}</span>`)
+          .join(" ");
+
+        stage.innerHTML = `
+          <section class="band">
+            <div class="band-top">
+              <span class="sair">← Sair</span>
+              <span class="mode-pill">Lição</span>
+              <div class="counters">
+                <span title="Concluídos">✓ 3</span>
+                <span title="Restantes">☰ 7</span>
+              </div>
+            </div>
+            <div class="segments">
+              <span class="done"></span><span class="done"></span><span class="done"></span>
+              <span></span><span class="todo"></span><span class="todo"></span>
+              <span class="todo"></span><span class="todo"></span><span class="todo"></span><span class="todo"></span>
+            </div>
+            <div class="band-center">
+              <div class="pinyin-wrap"><span class="pinyin">${pinyin}</span></div>
+              <div class="glyph">${DATA.hanzi}</div>
+              <div class="levels"><span>HSK 2</span><span>escrita 1</span></div>
+              ${MEANING[state.variant](defs, syns)}
+            </div>
+          </section>
+          <div class="strip-wrap">
+            <span class="strip">✍️ Escreva o caractere à mão</span>
+          </div>
+          <div class="middle">
+            <div class="fake-cards"><span></span><span></span></div>
+            <span>…a área da pergunta fica sempre aqui, mesmo com significado longo…</span>
+          </div>
+        `;
+
+        // switcher label
+        const meta = VARIANTS.find((v) => v.key === state.variant);
+        document.getElementById("variantKey").textContent = meta.key;
+        document.getElementById("variantName").textContent = meta.name;
+
+        // reflect control state
+        for (const group of ["length", "synonyms", "device"]) {
+          for (const btn of document.querySelectorAll(`[data-group="${group}"] button`)) {
+            btn.setAttribute("aria-pressed", String(btn.dataset.value === state[group]));
+          }
+        }
+
+        // persist state in the URL so it is shareable/reload-stable
+        const next = new URLSearchParams(state);
+        history.replaceState(null, "", `?${next.toString()}`);
+      }
+
+      function cycle(delta) {
+        const i = VARIANTS.findIndex((v) => v.key === state.variant);
+        const next = (i + delta + VARIANTS.length) % VARIANTS.length;
+        state.variant = VARIANTS[next].key;
+        render();
+      }
+
+      document.getElementById("prev").addEventListener("click", () => cycle(-1));
+      document.getElementById("next").addEventListener("click", () => cycle(1));
+
+      for (const group of ["length", "synonyms", "device"]) {
+        for (const btn of document.querySelectorAll(`[data-group="${group}"] button`)) {
+          btn.addEventListener("click", () => {
+            state[group] = btn.dataset.value;
+            render();
+          });
+        }
+      }
+
+      window.addEventListener("keydown", (e) => {
+        const t = e.target;
+        if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.isContentEditable)) return;
+        if (e.key === "ArrowLeft") { e.preventDefault(); cycle(-1); }
+        if (e.key === "ArrowRight") { e.preventDefault(); cycle(1); }
+      });
+
+      render();
+    </script>
+  </body>
+</html>
