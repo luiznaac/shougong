@@ -31,9 +31,9 @@ function KeyboardLegend() {
 
 /**
  * The practice stage's dock: the four note keys, rollback and advance. Desktop
- * keeps the tall keys with their SRS hint and a toolbar row; mobile renders one
- * row of 44px keys over a full-width advance, with the home-indicator
- * affordance under it. Rollback moves to the band's top bar on mobile.
+ * keeps the tall keys and a toolbar row; mobile renders one row of 44px keys
+ * over a full-width advance, with the home-indicator affordance under it.
+ * Rollback moves to the band's top bar on mobile.
  */
 export function PracticeDock({
   presentation,
@@ -58,7 +58,7 @@ export function PracticeDock({
   onRollback: () => void;
   onNext: () => void;
 }) {
-  const keys = (height: string, withHint: boolean) =>
+  const keys = (height: string) =>
     PRACTICE_GRADES.map((grade) => {
       const on = selected === grade.key;
       const dim = selected != null && !on;
@@ -78,7 +78,6 @@ export function PracticeDock({
             {grade.label}
             <kbd className="rounded bg-black/25 px-1.5 text-[10px] font-normal">{grade.hotkey}</kbd>
           </span>
-          {withHint && <span className="text-[10px] font-normal opacity-70">{grade.hint}</span>}
         </button>
       );
     });
@@ -101,7 +100,7 @@ export function PracticeDock({
         className="shrink-0 border-t border-white/10 bg-slate-900/95 pt-2.5"
         style={{ paddingBottom: STAGE_BOTTOM, ...STAGE_HORIZONTAL_PADDING }}
       >
-        <div className="flex gap-1.5">{keys("h-12", false)}</div>
+        <div className="flex gap-1.5">{keys("h-12")}</div>
         {advance("mt-1.5 h-11 w-full text-sm")}
         <div className="mx-auto mt-1.5 h-1 w-24 rounded-full bg-white/25" />
       </footer>
@@ -110,7 +109,7 @@ export function PracticeDock({
 
   return (
     <footer className="border-t border-white/10 bg-slate-900/70 px-6 py-3">
-      <div className="grid grid-cols-4 gap-2.5">{keys("h-16", true)}</div>
+      <div className="grid grid-cols-4 gap-2.5">{keys("h-16")}</div>
       <div className="mt-3 flex items-center gap-4">
         <button
           type="button"

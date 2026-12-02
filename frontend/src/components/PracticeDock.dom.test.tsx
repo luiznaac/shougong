@@ -22,18 +22,19 @@ function dock(overrides: Partial<Parameters<typeof PracticeDock>[0]> = {}) {
 }
 
 describe("PracticeDock", () => {
-  it("renders the four note keys with their hints and hotkeys", () => {
+  it("renders the four note keys with their hotkeys and no interval hint", () => {
     dock();
 
-    for (const [label, hint, hotkey] of [
-      ["Errei", "reaprende agora", "1"],
-      ["Difícil", "volta em ~1 dia", "2"],
-      ["Bom", "volta em ~3 dias", "3"],
-      ["Fácil", "volta em ~7 dias", "4"],
+    for (const [label, hotkey] of [
+      ["Errei", "1"],
+      ["Difícil", "2"],
+      ["Bom", "3"],
+      ["Fácil", "4"],
     ]) {
       const key = screen.getByRole("button", { name: new RegExp(label) });
-      expect(key.textContent).toContain(hint);
+      expect(key.textContent).toContain(label);
       expect(key.textContent).toContain(hotkey);
+      expect(key.textContent).not.toMatch(/volta em|reaprende/);
     }
   });
 
@@ -71,6 +72,8 @@ describe("PracticeDock", () => {
     );
     await user.click(screen.getByRole("button", { name: /Rollback/ }));
     expect(props.onRollback).toHaveBeenCalled();
+    expect(screen.getByText(/1–4/)).toBeTruthy();
+    expect(screen.getByText(/avaliar/)).toBeTruthy();
   });
 
   it("moves rollback out of the mobile dock and keeps a full-width advance", () => {

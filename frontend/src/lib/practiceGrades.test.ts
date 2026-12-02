@@ -7,12 +7,12 @@ describe("practice grade keys", () => {
     expect(PRACTICE_GRADES.map((grade) => grade.hotkey)).toEqual(["1", "2", "3", "4"]);
   });
 
-  it("carries the adopted SRS hints and stage-hue bars", () => {
-    expect(PRACTICE_GRADES.map((grade) => grade.hint)).toEqual([
-      "reaprende agora",
-      "volta em ~1 dia",
-      "volta em ~3 dias",
-      "volta em ~7 dias",
+  it("carries bare grade labels and stage-hue bars, with no interval hint", () => {
+    expect(PRACTICE_GRADES.map((grade) => grade.label)).toEqual([
+      "Errei",
+      "Difícil",
+      "Bom",
+      "Fácil",
     ]);
     expect(PRACTICE_GRADES.map((grade) => grade.barClass)).toEqual([
       "border-srs-apprentice",
@@ -20,6 +20,9 @@ describe("practice grade keys", () => {
       "border-srs-master",
       "border-srs-enlightened",
     ]);
+    for (const grade of PRACTICE_GRADES) {
+      expect("hint" in grade).toBe(false);
+    }
   });
 
   it("resolves a grade by rating and by hotkey", () => {
@@ -28,8 +31,8 @@ describe("practice grade keys", () => {
     expect(gradeByHotkey("9")).toBeUndefined();
   });
 
-  it("writes the revealed consequence from the chosen note", () => {
-    expect(gradeConsequence("good")).toBe("Bom · volta em ~3 dias");
-    expect(gradeConsequence("again")).toBe("Errei · reaprende agora");
+  it("writes the revealed consequence as the bare chosen label", () => {
+    expect(gradeConsequence("good")).toBe("Bom");
+    expect(gradeConsequence("again")).toBe("Errei");
   });
 });
