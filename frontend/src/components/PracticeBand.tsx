@@ -82,6 +82,8 @@ export function PracticeBand({
 }) {
   const mobile = presentation === "mobile";
   const chars = [...item.entry.simplified];
+  const synonyms = item.synonyms;
+  const hasSynonyms = synonyms.length > 0;
   const playerSize = mobile ? 150 : 175;
   // With handwriting on the middle carries the glyph: the writing canvas during
   // recall, the single-character pair on an early peek, and the learner-vs-model
@@ -184,15 +186,34 @@ export function PracticeBand({
           />
         </div>
 
-        <p
-          className={
-            mobile
-              ? "text-center text-sm font-semibold text-white"
-              : "max-w-xl text-center text-lg font-semibold text-white drop-shadow"
-          }
+        <div
+          className={`practice-meaning flex w-full flex-col items-center justify-center ${
+            mobile ? "text-sm" : "text-lg"
+          }`}
         >
-          {item.entry.definitions.slice(0, mobile ? 2 : 3).join(" · ")}
-        </p>
+          <p
+            className={`text-center font-semibold text-white ${mobile ? "" : "max-w-xl drop-shadow"} ${
+              hasSynonyms ? "line-clamp-2" : "line-clamp-3"
+            }`}
+          >
+            {item.entry.definitions.join(" · ")}
+          </p>
+          {hasSynonyms && (
+            <div
+              className="practice-meaning-chips flex w-full flex-nowrap items-center justify-center gap-1.5"
+              aria-label="Sinônimos"
+            >
+              {synonyms.map((synonym) => (
+                <span
+                  key={synonym}
+                  className="shrink-0 rounded-full bg-white/15 px-2 py-0.5 text-[0.72em] leading-none font-medium whitespace-nowrap text-white/90 ring-1 ring-white/20"
+                >
+                  {synonym}
+                </span>
+              ))}
+            </div>
+          )}
+        </div>
 
         {phase === "revealed" && !middleCarriesGlyph && (
           <button

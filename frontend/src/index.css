@@ -39,6 +39,22 @@
   }
 }
 
+/* ------------------------------------------------------------------ *
+ * Practice band meaning area. Exactly three text lines tall in every
+ * phase and presentation, so the instruction strip below never moves for
+ * any meaning length or synonym count. The definitions clamp inside it and
+ * the synonym chips are one clipped, non-wrapping row.
+ * ------------------------------------------------------------------ */
+.practice-meaning {
+  height: 3lh;
+  overflow: hidden;
+}
+
+.practice-meaning-chips {
+  height: 1lh;
+  overflow: hidden;
+}
+
 /* tone-coloured pinyin syllables */
 .tone-1 {
   color: var(--color-tone-1);
