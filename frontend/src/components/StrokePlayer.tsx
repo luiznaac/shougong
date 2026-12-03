@@ -1,17 +1,9 @@
 import { useCallback, useEffect, useState } from "react";
 import { useCharacterStrokes } from "../api/queries.ts";
+import { isTypingTarget } from "../lib/keyboard.ts";
 import { keyedOccurrences } from "../lib/occurrenceKeys.ts";
 import { Skeleton } from "./Skeleton.tsx";
 import { StrokeGlyph } from "./StrokeGlyph.tsx";
-
-/** Whether a key event landed in a text field, where the player must not act. */
-function isTypingTarget(target: EventTarget | null): boolean {
-  if (!(target instanceof HTMLElement)) return false;
-  if (target.tagName === "INPUT" || target.tagName === "TEXTAREA") return true;
-  if (target.isContentEditable) return true;
-  const editable = target.closest("[contenteditable]");
-  return editable !== null && editable.getAttribute("contenteditable") !== "false";
-}
 
 /**
  * The shared stroke player: exactly one character in a fixed square viewer,

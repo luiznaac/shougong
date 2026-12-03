@@ -8,7 +8,8 @@ import { parsePracticeSearch } from "../lib/extraStudy.ts";
  * Full-screen practice run launched by Extra Study. The bucket and instant
  * range travel in the URL; the page re-reads the same insight query the
  * dashboard used and holds it indefinitely, so the run's order is frozen. The
- * quiz runs with `record={false}`, so it issues no write request at all.
+ * quiz runs with `record={false}`, so it never writes a grade; the revealed phase
+ * may still save non-SRS data such as synonyms (ADR 0005).
  */
 export function Practice() {
   const [searchParams] = useSearchParams();

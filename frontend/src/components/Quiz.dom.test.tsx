@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 import { MemoryRouter } from "react-router-dom";
@@ -91,9 +91,17 @@ function renderQuiz({
 
 let fetchMock: ReturnType<typeof vi.fn>;
 
-function stubStrokes() {
-  fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+function stubApi() {
+  fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = typeof input === "string" ? input : input.toString();
+    if (url.includes("/synonyms")) {
+      const body = JSON.parse(String(init?.body ?? "{}")) as { synonyms?: string[] };
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({ ...studyItem(), synonyms: body.synonyms ?? [] }),
+      } as Response;
+    }
     const character = decodeURIComponent(url.split("/characters/")[1]?.split("/strokes")[0] ?? "");
     return {
       ok: true,
@@ -108,8 +116,21 @@ function reviewCalls(): number {
   return fetchMock.mock.calls.filter(([input]) => String(input).includes("/reviews")).length;
 }
 
+function synonymCalls(): number {
+  return fetchMock.mock.calls.filter(([input]) => String(input).includes("/synonyms")).length;
+}
+
+function sessionCalls(): number {
+  return fetchMock.mock.calls.filter(([input]) => String(input).includes("/study/session")).length;
+}
+
 function strokeCalls(): number {
   return fetchMock.mock.calls.filter(([input]) => String(input).includes("/strokes")).length;
+}
+
+/** The revealed-phase synonym editor, scoped so band chips never collide with it. */
+function synonymEditor() {
+  return within(screen.getByRole("group", { name: "Editar sinônimos" }));
 }
 
 /** The nearest element that contains both nodes — the region they share. */
@@ -124,7 +145,7 @@ function sharedAncestor(a: Element, b: Element): Element {
 
 beforeEach(() => {
   localStorage.clear();
-  stubStrokes();
+  stubApi();
 });
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -652,5 +673,100 @@ describe("Quiz interaction", () => {
     expect(screen.getByRole("img", { name: "Seu traço de 学" })).toBeTruthy();
     expect(screen.queryByRole("img", { name: "Seu traço de 习" })).toBeNull();
     expect(screen.getByRole("button", { name: "Concluir 习" })).toBeTruthy();
+  });
+});
+
+describe("Quiz in-session synonyms", () => {
+  it("adds and removes synonyms in a review reveal without writing a grade or refetching the session", async () => {
+    const user = userEvent.setup();
+    renderQuiz({ record: true, item: studyItem({ synonyms: ["manual"] }) });
+
+    await user.click(screen.getByRole("button", { name: /Revelar/ }));
+    expect(synonymEditor().getByText("manual")).toBeTruthy();
+
+    await user.type(synonymEditor().getByLabelText("Novo sinônimo"), "artesanal{Enter}");
+    await waitFor(() => expect(synonymCalls()).toBe(1));
+    expect(await synonymEditor().findByText("artesanal")).toBeTruthy();
+    expect(synonymEditor().getByText("manual")).toBeTruthy();
+
+    await user.click(synonymEditor().getByRole("button", { name: "Remover sinônimo manual" }));
+    await waitFor(() => expect(synonymCalls()).toBe(2));
+    expect(synonymEditor().queryByText("manual")).toBeNull();
+    expect(synonymEditor().getByText("artesanal")).toBeTruthy();
+
+    expect(reviewCalls()).toBe(0);
+    expect(sessionCalls()).toBe(0);
+  });
+
+  it("adds and removes a synonym in a lesson reveal", async () => {
+    const user = userEvent.setup();
+    renderQuiz({ mode: "lesson", record: true });
+
+    await user.click(screen.getByRole("button", { name: /Continuar/ }));
+    await user.click(screen.getByRole("button", { name: /Revelar/ }));
+    await user.type(synonymEditor().getByLabelText("Novo sinônimo"), "estudar{Enter}");
+
+    await waitFor(() => expect(synonymCalls()).toBe(1));
+    expect(await synonymEditor().findByText("estudar")).toBeTruthy();
+
+    await user.click(synonymEditor().getByRole("button", { name: "Remover sinônimo estudar" }));
+    await waitFor(() => expect(synonymCalls()).toBe(2));
+    expect(synonymEditor().queryByText("estudar")).toBeNull();
+  });
+
+  it("ignores a blank entry and cancels the draft on Escape", async () => {
+    const user = userEvent.setup();
+    renderQuiz({ item: studyItem({ synonyms: ["manual"] }) });
+    await user.click(screen.getByRole("button", { name: /Revelar/ }));
+    const input = synonymEditor().getByLabelText("Novo sinônimo") as HTMLInputElement;
+
+    await user.type(input, "   {Enter}");
+    expect(synonymCalls()).toBe(0);
+
+    await user.clear(input);
+    await user.type(input, "rascunho");
+    expect(input.value).toBe("rascunho");
+
+    await user.keyboard("{Escape}");
+
+    expect(input.value).toBe("");
+    // Escape in the field cancels the draft instead of leaving the session.
+    expect(screen.getByRole("button", { name: /Próximo/ })).toBeTruthy();
+  });
+
+  it("types into the synonym field without grading or advancing", async () => {
+    const user = userEvent.setup();
+    renderQuiz({ item: studyItem() });
+    await user.click(screen.getByRole("button", { name: /Revelar/ }));
+    const input = synonymEditor().getByLabelText("Novo sinônimo") as HTMLInputElement;
+
+    await user.type(input, "3 x");
+
+    expect(input.value).toBe("3 x");
+    for (const label of ["Errei", "Difícil", "Bom", "Fácil"]) {
+      expect(
+        screen.getByRole("button", { name: new RegExp(`^${label}`) }).getAttribute("aria-pressed"),
+      ).toBe("false");
+    }
+    expect(screen.getByText("Você acertou a escrita?")).toBeTruthy();
+  });
+
+  it("writes synonyms in practice but records nothing schedulable and keeps SRS intacto", async () => {
+    const user = userEvent.setup();
+    renderQuiz({ record: false, item: studyItem() });
+    await user.click(screen.getByRole("button", { name: /Revelar/ }));
+
+    expect(screen.getByText("SRS intacto")).toBeTruthy();
+
+    await user.type(synonymEditor().getByLabelText("Novo sinônimo"), "artesanal{Enter}");
+    await waitFor(() => expect(synonymCalls()).toBe(1));
+    expect(await synonymEditor().findByText("artesanal")).toBeTruthy();
+
+    await user.click(screen.getByRole("button", { name: /^Bom/ }));
+    await user.click(screen.getByRole("button", { name: /Próximo/ }));
+
+    expect(await screen.findByText(/Prática concluída/)).toBeTruthy();
+    expect(reviewCalls()).toBe(0);
+    expect(await screen.findByText(/Nada foi registrado/)).toBeTruthy();
   });
 });

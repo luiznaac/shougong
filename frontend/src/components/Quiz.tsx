@@ -11,6 +11,7 @@ import { ApiError } from "../api/client.ts";
 import { useCharacterStrokes, useReviewMutation } from "../api/queries.ts";
 import type { SrsRating, StudyItem } from "../api/types.ts";
 import { handwritingCanvasCap } from "../lib/handwriting.ts";
+import { isTypingTarget } from "../lib/keyboard.ts";
 import { useAutoReveal, useHandwritingEnabled } from "../lib/localSettings.ts";
 import { PATHS, itemPath } from "../lib/navigation.ts";
 import { gradeByHotkey, gradeConsequence } from "../lib/practiceGrades.ts";
@@ -36,6 +37,7 @@ import { HandwritingQuiz, type HandwritingStepProps } from "./HandwritingQuiz.ts
 import { PracticeBand } from "./PracticeBand.tsx";
 import { PracticeDock } from "./PracticeDock.tsx";
 import { SlotRow } from "./SlotRow.tsx";
+import { SynonymEditor } from "./SynonymEditor.tsx";
 import { Toast } from "./Toast.tsx";
 
 /**
@@ -46,8 +48,9 @@ import { Toast } from "./Toast.tsx";
  * until "Próximo" confirms a note; rollback clears the note then steps back.
  *
  * `record` defaults to true. Practice passes false, which keeps the whole
- * runner but never issues a write request — there is no grade call at all, so
- * "not recorded" is structural rather than a flag the backend has to honour.
+ * runner but never issues a grade request — there is no grade call at all, so
+ * "not recorded" is structural rather than a flag the backend has to honour. A
+ * synonym write is non-SRS data and is allowed in every mode (ADR 0005).
  *
  * The handwriting step is a seam: `HandwritingStep` defaults to `HandwritingQuiz`
  * and its tests inject a double that fires completion, so the flow runs without
@@ -89,6 +92,11 @@ export function Quiz({
   const [drawIdx, setDrawIdx] = useState(0);
   const [redrawCount, setRedrawCount] = useState(0);
   const [snapshots, setSnapshots] = useState<(SlotCapture | null)[]>([]);
+  // Session-local synonyms: only the items the learner edited are overridden, so
+  // the frozen session queue is never refetched and a fresh item still reads its
+  // own server list. The band consumes the effective list, so a save shows up
+  // immediately.
+  const [synonymOverrides, setSynonymOverrides] = useState<Record<number, string[]>>({});
 
   const current = items[idx];
   const chars = current ? [...current.entry.simplified] : [];
@@ -255,6 +263,7 @@ export function Quiz({
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.repeat) return;
+      if (isTypingTarget(e.target)) return;
       if (e.key === "Escape") return navigate(PATHS.hoje);
 
       const { phase: p, canRollback: cr } = stateRef.current;
@@ -317,6 +326,9 @@ export function Quiz({
   }
 
   const comparing = phase === "peek" || phase === "revealed";
+  const effectiveSynonyms = synonymOverrides[current.id] ?? current.synonyms;
+  const setCurrentSynonyms = (next: string[]) =>
+    setSynonymOverrides((all) => ({ ...all, [current.id]: next }));
   const questionStrip = (
     <p className="flex items-center justify-center gap-1.5 rounded-full bg-slate-800 px-4 py-1.5 text-xs font-medium text-slate-100 ring-1 ring-white/10">
       <span aria-hidden>{comparing ? "🔍" : "✍️"}</span>
@@ -421,6 +433,15 @@ export function Quiz({
               Escolha uma nota — o cartão já está revelado, nada foi gravado ainda.
             </p>
           )}
+          <div className="mt-3">
+            <SynonymEditor
+              id={current.id}
+              synonyms={effectiveSynonyms}
+              onChange={setCurrentSynonyms}
+              variant="session"
+              label="Editar sinônimos"
+            />
+          </div>
           <Link
             to={itemPath(current.id)}
             className="mt-3 inline-block text-xs text-slate-500 hover:text-slate-300"
@@ -435,7 +456,7 @@ export function Quiz({
   const band = (
     <PracticeBand
       presentation={presentation}
-      item={current}
+      item={{ ...current, synonyms: effectiveSynonyms }}
       title={topBarTitle(mode, record)}
       band={bandClass}
       practice={practice}
