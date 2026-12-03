@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { StrokePlayer } from "./StrokePlayer.tsx";
@@ -25,13 +25,24 @@ function stubStrokes() {
   );
 }
 
-function renderPlayer(word: string, sizePx = 150) {
+function renderPlayer(
+  word: string,
+  sizePx = 150,
+  field?: "input" | "textarea" | "contenteditable",
+) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
   return render(
     <QueryClientProvider client={client}>
       <StrokePlayer word={word} sizePx={sizePx} />
+      {field === "textarea" ? (
+        <textarea aria-label="anotacao" />
+      ) : field === "contenteditable" ? (
+        <div aria-label="anotacao" contentEditable role="textbox" tabIndex={0} />
+      ) : field === "input" ? (
+        <input aria-label="anotacao" />
+      ) : null}
     </QueryClientProvider>,
   );
 }
@@ -82,5 +93,92 @@ describe("StrokePlayer", () => {
     expect(
       (screen.getByRole("button", { name: "Próximo traço" }) as HTMLButtonElement).disabled,
     ).toBe(true);
+  });
+});
+
+describe("StrokePlayer keyboard navigation", () => {
+  it("steps strokes with D (next) and A (previous)", async () => {
+    const user = userEvent.setup();
+    renderPlayer("学", 104);
+
+    expect(await screen.findByText(/traço 0\/2/)).toBeTruthy();
+
+    await user.keyboard("d");
+    expect(screen.getByText(/traço 1\/2/)).toBeTruthy();
+
+    await user.keyboard("d");
+    expect(screen.getByText(/traço 2\/2/)).toBeTruthy();
+
+    await user.keyboard("a");
+    expect(screen.getByText(/traço 1\/2/)).toBeTruthy();
+  });
+
+  it("steps characters with S (next) and W (previous)", async () => {
+    const user = userEvent.setup();
+    renderPlayer("知道", 150);
+
+    expect(await screen.findByText(/1\/2 · traço 0\/2/)).toBeTruthy();
+
+    await user.keyboard("s");
+    expect(screen.getByText(/2\/2 · traço 0\/2/)).toBeTruthy();
+
+    await user.keyboard("w");
+    expect(screen.getByText(/1\/2 · traço 0\/2/)).toBeTruthy();
+  });
+
+  it("clamps at the first and last stroke", async () => {
+    const user = userEvent.setup();
+    renderPlayer("学", 104);
+
+    expect(await screen.findByText(/traço 0\/2/)).toBeTruthy();
+    await user.keyboard("a");
+    expect(screen.getByText(/traço 0\/2/)).toBeTruthy();
+
+    await user.keyboard("dd");
+    expect(screen.getByText(/traço 2\/2/)).toBeTruthy();
+    await user.keyboard("d");
+    expect(screen.getByText(/traço 2\/2/)).toBeTruthy();
+  });
+
+  it("clamps at the first and last character", async () => {
+    const user = userEvent.setup();
+    renderPlayer("知道", 150);
+
+    expect(await screen.findByText(/1\/2 · traço 0\/2/)).toBeTruthy();
+    await user.keyboard("w");
+    expect(screen.getByText(/1\/2 · traço 0\/2/)).toBeTruthy();
+
+    await user.keyboard("s");
+    expect(screen.getByText(/2\/2 · traço 0\/2/)).toBeTruthy();
+    await user.keyboard("s");
+    expect(screen.getByText(/2\/2 · traço 0\/2/)).toBeTruthy();
+  });
+
+  it.each(["input", "textarea", "contenteditable"] as const)(
+    "ignores navigation keys while a %s is focused",
+    async (field) => {
+      const user = userEvent.setup();
+      renderPlayer("知道", 150, field);
+
+      expect(await screen.findByText(/1\/2 · traço 0\/2/)).toBeTruthy();
+      screen.getByLabelText("anotacao").focus();
+
+      await user.keyboard("dsa");
+      expect(screen.getByText(/1\/2 · traço 0\/2/)).toBeTruthy();
+    },
+  );
+
+  it("prevents default only when it acts", async () => {
+    renderPlayer("学", 104);
+    await screen.findByText(/traço 0\/2/);
+
+    // A non-navigation key is ignored.
+    expect(fireEvent.keyDown(window, { key: "q" })).toBe(true);
+    // No previous stroke to reveal: the key does not act, so it is not swallowed.
+    expect(fireEvent.keyDown(window, { key: "a" })).toBe(true);
+    // A next stroke exists: the player acts and suppresses the default.
+    expect(fireEvent.keyDown(window, { key: "d" })).toBe(false);
+
+    await waitFor(() => expect(screen.getByText(/traço 1\/2/)).toBeTruthy());
   });
 });
