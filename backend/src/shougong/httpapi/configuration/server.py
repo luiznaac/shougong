@@ -21,6 +21,7 @@ from shougong.usecase.commons.exceptions import (
     DomainError,
     InvalidArgumentError,
     ResourceNotFoundError,
+    ValidationError,
 )
 from shougong.usecase.commons.logging import get_logger
 from shougong.usecase.commons.request_context import (
@@ -169,6 +170,10 @@ def _install_exception_handlers(app: FastAPI) -> None:
     @app.exception_handler(InvalidArgumentError)
     async def _invalid(request: Request, exc: InvalidArgumentError) -> JSONResponse:
         return _problem(request, 400, "invalid_argument", str(exc))
+
+    @app.exception_handler(ValidationError)
+    async def _validation(request: Request, exc: ValidationError) -> JSONResponse:
+        return _problem(request, 422, "validation_error", str(exc))
 
     @app.exception_handler(ConflictError)
     async def _conflict(request: Request, exc: ConflictError) -> JSONResponse:

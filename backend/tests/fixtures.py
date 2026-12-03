@@ -548,6 +548,14 @@ class FakeStudyItemRepository(IStudyItemRepository):
     async def deprioritise(self, item_id: int) -> None:
         self.priorities.pop(item_id, None)
 
+    async def set_synonyms(self, item_id: int, synonyms: Sequence[str]) -> StudyItem:
+        for index, item in enumerate(self.items):
+            if item.id == item_id:
+                updated = replace(item, synonyms=tuple(synonyms))
+                self.items[index] = updated
+                return self._with_priority(updated)
+        raise KeyError(item_id)
+
     async def list_for_session(self, kind: SessionKind, *, now: datetime) -> list[StudyItem]:
         if kind is SessionKind.LESSON:
             matching = [i for i in self.items if i.card.state is SrsState.LEARNING]

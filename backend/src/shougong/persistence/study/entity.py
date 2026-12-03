@@ -13,7 +13,7 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from sqlalchemy import BigInteger, Double, ForeignKey, Index, Integer, SmallInteger
+from sqlalchemy import JSON, BigInteger, Double, ForeignKey, Index, Integer, SmallInteger, text
 from sqlalchemy.dialects.mysql import DATETIME
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -38,6 +38,8 @@ class StudyItemEntity(Base):
     card_due: Mapped[datetime] = mapped_column(_Timestamp, index=True)
     card_last_review: Mapped[datetime | None] = mapped_column(_Timestamp)
     created_at: Mapped[datetime] = mapped_column(_Timestamp)
+    # Learner-authored synonyms, a JSON array in entry order; empty by default.
+    synonyms: Mapped[list[str]] = mapped_column(JSON, server_default=text("(JSON_ARRAY())"))
 
 
 class ReviewLogEntity(Base):

@@ -1,5 +1,6 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { RouterProvider, createMemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { StudyItem } from "../api/types.ts";
@@ -12,15 +13,21 @@ function ok(body: unknown) {
   return { ok: true, status: 200, statusText: "OK", json: async () => body };
 }
 
-function stubItem(item: StudyItem) {
+function stubItem(initial: StudyItem) {
+  let current = initial;
   vi.stubGlobal(
     "fetch",
-    vi.fn(async (input: string) => {
+    vi.fn(async (input: string, init?: RequestInit) => {
       const url = new URL(input, "http://localhost");
-      if (url.pathname === "/api/study-items/7") return ok(item);
+      if (url.pathname === "/api/study-items/7/synonyms" && init?.method === "PUT") {
+        const body = JSON.parse(String(init.body)) as { synonyms: string[] };
+        current = { ...current, synonyms: body.synonyms };
+        return ok(current);
+      }
+      if (url.pathname === "/api/study-items/7") return ok(current);
       if (url.pathname === "/api/study-items/7/history") return ok([]);
       if (url.pathname === "/api/study-items")
-        return ok({ items: [item], total: 1, limit: 100, offset: 0 });
+        return ok({ items: [current], total: 1, limit: 100, offset: 0 });
       if (url.pathname === "/api/dictionary-entries/10/related")
         return ok({ items: [], total: 0, limit: 8, offset: 0 });
       if (url.pathname === "/api/reading-texts")
@@ -169,5 +176,34 @@ describe("StudyItemPage", () => {
       related.compareDocumentPosition(strokes) & Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
     expect(screen.getAllByRole("heading", { name: "Ordem dos traços" })).toHaveLength(1);
+  });
+
+  it("shows an empty-state prompt when the item has no synonyms", async () => {
+    renderPage("/biblioteca/itens/7");
+
+    expect(await screen.findByRole("heading", { name: "Sinônimos" })).toBeTruthy();
+    expect(screen.getByText(/Nenhum sinônimo ainda/)).toBeTruthy();
+  });
+
+  it("adds a synonym and renders it as a chip", async () => {
+    stubItem(studyItem({ id: 7, synonyms: [] }));
+    renderPage("/biblioteca/itens/7");
+
+    const input = await screen.findByLabelText("Novo sinônimo");
+    await userEvent.type(input, "recordar");
+    await userEvent.click(screen.getByRole("button", { name: "Adicionar" }));
+
+    expect(await screen.findByText("recordar")).toBeTruthy();
+    expect(screen.queryByText(/Nenhum sinônimo ainda/)).toBeNull();
+  });
+
+  it("removes a synonym through its per-chip control", async () => {
+    stubItem(studyItem({ id: 7, synonyms: ["recordar", "aprender"] }));
+    renderPage("/biblioteca/itens/7");
+
+    await userEvent.click(await screen.findByRole("button", { name: "Remover sinônimo recordar" }));
+
+    expect(screen.queryByText("recordar")).toBeNull();
+    expect(screen.getByText("aprender")).toBeTruthy();
   });
 });

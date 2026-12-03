@@ -12,6 +12,7 @@
 `POST /study-items/{id}/priority` pin a learning item to the front/back of the lesson
                                  queue (upsert; 409 for a non-learning item).
 `DELETE /study-items/{id}/priority` unpin an item (204, idempotent).
+`PUT  /study-items/{id}/synonyms` replace the item's synonym list (normalised; 422 over the cap).
 
 The item's history trail lives in `StudyItemHistoryController`; the lesson/review
 selection lives in `StudySessionController`.
@@ -36,11 +37,12 @@ from shougong.httpapi.schema import (
     ReviewRequest,
     ReviewResponse,
     StudyItemResponse,
+    SynonymUpdateRequest,
     page_response,
 )
 from shougong.usecase.insights.service import InsightService
 from shougong.usecase.srs.model import SrsState
-from shougong.usecase.study.model import BatchImportRow, StudyItemFilters, StudyItemSort
+from shougong.usecase.study.model import BatchImportRow, StudyItem, StudyItemFilters, StudyItemSort
 from shougong.usecase.study.service import StudyService
 
 type HandwritingLevelParam = Literal["1", "2", "3", "4", "5", "6", "7", "none"]
@@ -71,6 +73,11 @@ class StudyController(IController):
     def __init__(self, service: StudyService, insight_service: InsightService) -> None:
         self._service = service
         self._insights = insight_service
+
+    async def _item_response(self, item: StudyItem) -> StudyItemResponse:
+        """One study item annotated with its derived leech flag."""
+        flags = await self._insights.leech_flags([item.id])
+        return StudyItemResponse.from_domain(item, is_leech=flags.get(item.id, False))
 
     def router(self) -> APIRouter:
         router = APIRouter(tags=["study"], prefix="/study-items")
@@ -122,9 +129,7 @@ class StudyController(IController):
 
         @router.get("/{item_id}")
         async def get(item_id: int) -> StudyItemResponse:
-            item = await self._service.get_item(item_id)
-            flags = await self._insights.leech_flags([item.id])
-            return StudyItemResponse.from_domain(item, is_leech=flags.get(item.id, False))
+            return await self._item_response(await self._service.get_item(item_id))
 
         @router.post("/{item_id}/reviews", status_code=201)
         async def review(item_id: int, body: ReviewRequest, response: Response) -> ReviewResponse:
@@ -148,5 +153,9 @@ class StudyController(IController):
         @router.delete("/{item_id}/priority", status_code=204)
         async def deprioritise(item_id: int) -> None:
             await self._service.deprioritise(item_id)
+
+        @router.put("/{item_id}/synonyms")
+        async def set_synonyms(item_id: int, body: SynonymUpdateRequest) -> StudyItemResponse:
+            return await self._item_response(await self._service.set_synonyms(item_id, body.synonyms))
 
         return router

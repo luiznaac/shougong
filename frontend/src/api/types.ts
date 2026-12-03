@@ -92,6 +92,8 @@ export interface StudyItem {
   entry: DictionaryEntry;
   card: SrsCard;
   created_at: string;
+  // Learner-authored alternate glosses, in entry order; empty by default.
+  synonyms: string[];
   // Opaque display-ordering key for the lesson queue; null when not pinned.
   // Never render raw — only compare/sort by it.
   priority_position: number | null;

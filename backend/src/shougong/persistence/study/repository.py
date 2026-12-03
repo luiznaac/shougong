@@ -55,6 +55,7 @@ def to_domain(
         entry=_entry_to_domain(entry),
         card=_card_of(row),
         created_at=_as_utc(row.created_at),
+        synonyms=tuple(row.synonyms or ()),
         priority_position=priority_position,
     )
 
@@ -215,6 +216,18 @@ class StudyItemRepository(IStudyItemRepository):
             await session.flush()
 
         await self._tx.execute(_run)
+
+    async def set_synonyms(self, item_id: int, synonyms: Sequence[str]) -> StudyItem:
+        async def _run() -> StudyItem:
+            session = current_session()
+            row = await session.get(StudyItemEntity, item_id)
+            if row is None:
+                raise ResourceNotFoundError("study_item", str(item_id))
+            row.synonyms = list(synonyms)
+            await session.flush()
+            return await self._fetch(session, item_id)
+
+        return await self._tx.execute(_run)
 
     async def add_review_log(self, item_id: int, log: SrsReviewLog) -> None:
         async def _run() -> None:

@@ -7,12 +7,19 @@ from datetime import timedelta
 import pytest
 from opentelemetry.metrics import NoOpMeter
 
-from shougong.usecase.commons.exceptions import ConflictError, InvalidRangeError, ResourceNotFoundError
+from shougong.usecase.commons.exceptions import (
+    ConflictError,
+    InvalidRangeError,
+    ResourceNotFoundError,
+    ValidationError,
+)
 from shougong.usecase.commons.time import FixedClock
 from shougong.usecase.dictionary.model import DictionaryEntry
 from shougong.usecase.srs.model import SrsRating, SrsReviewLog, SrsState
 from shougong.usecase.strokes.service import StrokeService
 from shougong.usecase.study.model import (
+    MAX_SYNONYM_LENGTH,
+    MAX_SYNONYMS,
     BatchImportRow,
     BatchRowStatus,
     ImportSkipReason,
@@ -690,3 +697,61 @@ async def test_import_batch_skips_rows_already_queued_or_duplicated_in_file() ->
         BatchRowStatus.SKIPPED,
     ]
     assert sum(1 for i in study.items if i.entry.id == 1) == 1
+
+
+# --- synonyms -------------------------------------------------------------
+
+
+async def test_set_synonyms_trims_drops_blanks_and_dedupes_case_insensitively() -> None:
+    study = FakeStudyItemRepository([make_study_item(item_id=1)])
+    service = _service(study=study)
+
+    item = await service.set_synonyms(1, ["  to study ", "", "TO STUDY", "aprender", "   "])
+
+    assert item.synonyms == ("to study", "aprender")
+    assert study.items[0].synonyms == ("to study", "aprender")
+
+
+async def test_set_synonyms_replaces_the_whole_list() -> None:
+    study = FakeStudyItemRepository([make_study_item(item_id=1)])
+    service = _service(study=study)
+    await service.set_synonyms(1, ["a", "b"])
+
+    item = await service.set_synonyms(1, ["c"])
+
+    assert item.synonyms == ("c",)
+
+
+async def test_set_synonyms_checks_the_cap_after_deduping() -> None:
+    study = FakeStudyItemRepository([make_study_item(item_id=1)])
+    service = _service(study=study)
+
+    # more raw entries than the cap, but duplicates collapse below it
+    item = await service.set_synonyms(1, [f"sin{i}" for i in range(MAX_SYNONYMS)] + ["SIN0"])
+
+    assert len(item.synonyms) == MAX_SYNONYMS
+
+
+async def test_set_synonyms_rejects_more_than_the_cap() -> None:
+    study = FakeStudyItemRepository([make_study_item(item_id=1)])
+    service = _service(study=study)
+
+    with pytest.raises(ValidationError):
+        await service.set_synonyms(1, [f"sin{i}" for i in range(MAX_SYNONYMS + 1)])
+
+    assert study.items[0].synonyms == ()
+
+
+async def test_set_synonyms_rejects_an_entry_over_the_length_cap() -> None:
+    study = FakeStudyItemRepository([make_study_item(item_id=1)])
+    service = _service(study=study)
+
+    with pytest.raises(ValidationError):
+        await service.set_synonyms(1, ["x" * (MAX_SYNONYM_LENGTH + 1)])
+
+
+async def test_set_synonyms_unknown_item_raises_not_found() -> None:
+    service = _service(study=FakeStudyItemRepository())
+
+    with pytest.raises(ResourceNotFoundError):
+        await service.set_synonyms(999, ["a"])

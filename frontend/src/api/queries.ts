@@ -285,6 +285,23 @@ export function useReviewMutation() {
   });
 }
 
+/**
+ * Replace a study item's synonym list. Seeds the single item from the server
+ * response and refreshes the list prefix; a running session is intentionally not
+ * invalidated, so its frozen queue is never reshuffled by a synonym write.
+ */
+export function useSetSynonyms() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, synonyms }: { id: number; synonyms: string[] }) =>
+      api.setStudyItemSynonyms(id, synonyms),
+    onSuccess: (item) => {
+      qc.setQueryData(keys.studyItem(item.id), item);
+      qc.invalidateQueries({ queryKey: keys.studyItemsPrefix });
+    },
+  });
+}
+
 interface PriorityVariables {
   id: number;
   edge: PriorityEdge | null;

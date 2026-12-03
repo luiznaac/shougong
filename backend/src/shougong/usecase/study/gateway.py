@@ -47,6 +47,10 @@ class IStudyItemRepository(Protocol):
 
     async def deprioritise(self, item_id: int) -> None: ...
 
+    async def set_synonyms(self, item_id: int, synonyms: Sequence[str]) -> StudyItem:
+        """Replace the item's whole synonym list, preserving the given order."""
+        ...
+
     async def list_for_session(self, kind: SessionKind, *, now: datetime) -> list[StudyItem]:
         """The items a lesson or review session draws from, pinned block first.
 

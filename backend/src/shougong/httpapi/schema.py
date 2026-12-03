@@ -193,6 +193,8 @@ class StudyItemResponse(BaseModel):
     entry: DictionaryEntryResponse
     card: SrsCardResponse
     created_at: datetime
+    # Learner-authored alternate glosses, in entry order; empty by default.
+    synonyms: list[str] = Field(default_factory=list)
     # Opaque display-ordering key for the lesson queue; null when not pinned.
     priority_position: int | None
     # Derived on read by the insights slice; false wherever the caller does not annotate it.
@@ -208,6 +210,7 @@ class StudyItemResponse(BaseModel):
             entry=DictionaryEntryResponse.from_domain(item.entry),
             card=SrsCardResponse.from_domain(item.card),
             created_at=item.created_at,
+            synonyms=list(item.synonyms),
             priority_position=item.priority_position,
             is_leech=is_leech,
             character_writing_levels=dict(item.character_writing_levels or {}),
@@ -219,6 +222,12 @@ class PriorityRequest(BaseModel):
 
     def to_domain(self) -> PriorityEdge:
         return PriorityEdge(self.position)
+
+
+class SynonymUpdateRequest(BaseModel):
+    """The desired synonym list; the server normalises and replaces the whole list."""
+
+    synonyms: list[str] = Field(default_factory=list)
 
 
 class StudySessionResponse(BaseModel):

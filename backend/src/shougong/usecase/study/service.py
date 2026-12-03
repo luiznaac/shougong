@@ -8,7 +8,12 @@ from collections.abc import Sequence
 from dataclasses import dataclass, replace
 
 from shougong.usecase.commons.asyncx import fire_and_forget
-from shougong.usecase.commons.exceptions import ConflictError, InvalidRangeError, ResourceNotFoundError
+from shougong.usecase.commons.exceptions import (
+    ConflictError,
+    InvalidRangeError,
+    ResourceNotFoundError,
+    ValidationError,
+)
 from shougong.usecase.commons.page import Page
 from shougong.usecase.commons.time import IClock
 from shougong.usecase.configuration.transaction import ITransactionTemplate
@@ -20,6 +25,8 @@ from shougong.usecase.srs.model import SrsRating, SrsReviewLog, SrsState
 from shougong.usecase.strokes.service import StrokeService
 from shougong.usecase.study.gateway import IStudyItemRepository
 from shougong.usecase.study.model import (
+    MAX_SYNONYM_LENGTH,
+    MAX_SYNONYMS,
     BatchImportOutcome,
     BatchImportReport,
     BatchImportRow,
@@ -32,6 +39,7 @@ from shougong.usecase.study.model import (
     StudyItem,
     StudyItemFilters,
     StudySession,
+    normalise_synonyms,
 )
 from shougong.usecase.study.shuffler import IShuffler
 from shougong.usecase.study.telemetry import StudyTelemetry
@@ -331,6 +339,28 @@ class StudyService:
             await self._study.deprioritise(item_id)
 
         await self._tx.execute(_run)
+
+    async def set_synonyms(self, item_id: int, synonyms: Sequence[str]) -> StudyItem:
+        """Replace a study item's synonym list with the normalised input.
+
+        Entries are trimmed, blanks dropped and case-insensitive duplicates removed
+        (keeping the first spelling); the result is then checked against the count
+        and per-entry length caps. The whole list is replaced, so this one call is
+        both add and remove.
+        """
+        normalised = normalise_synonyms(synonyms)
+        if len(normalised) > MAX_SYNONYMS:
+            raise ValidationError(f"a study item accepts at most {MAX_SYNONYMS} synonyms")
+        if any(len(value) > MAX_SYNONYM_LENGTH for value in normalised):
+            raise ValidationError(f"a synonym may be at most {MAX_SYNONYM_LENGTH} characters")
+
+        async def _run() -> StudyItem:
+            item = await self._study.get(item_id)
+            if item is None:
+                raise ResourceNotFoundError("study_item", str(item_id))
+            return await self._study.set_synonyms(item_id, normalised)
+
+        return await self._tx.execute(_run)
 
     async def session(self, kind: SessionKind) -> StudySession:
         """One fresh lesson or review selection, in the order the client presents it.

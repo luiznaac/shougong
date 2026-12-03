@@ -140,6 +140,12 @@ export const api = {
   deprioritiseStudyItem(id: number): Promise<void> {
     return request(`/study-items/${id}/priority`, { method: "DELETE" });
   },
+  setStudyItemSynonyms(id: number, synonyms: string[]): Promise<StudyItem> {
+    return request(`/study-items/${id}/synonyms`, {
+      method: "PUT",
+      body: JSON.stringify({ synonyms }),
+    });
+  },
   listReviews(id: number, limit = 50): Promise<ReviewLog[]> {
     return request(`/study-items/${id}/reviews?limit=${limit}`);
   },
