@@ -70,9 +70,9 @@ export function summaryCopy(mode: QuizMode, record: boolean): QuizSummaryCopy {
 }
 
 /**
- * The only place a revealed-phase advance decides whether to write. Practice
- * (`record: false`) never calls `submit`, so the runner issues no grade request
- * at all — the guarantee is the missing call, not a backend flag.
+ * The only place a revealed-phase advance decides whether to write a grade.
+ * Practice (`record: false`) never calls `submit`, so the runner issues no grade
+ * request at all — the guarantee is the missing call, not a backend flag.
  */
 export async function submitRevealedGrade({
   record,
