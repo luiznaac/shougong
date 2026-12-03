@@ -5,8 +5,6 @@ export interface PracticeGrade {
   key: SrsRating;
   label: string;
   hotkey: string;
-  /** the interval the note sends the card toward */
-  hint: string;
   /** 4px left bar in the note's SRS stage hue */
   barClass: string;
   /** the whole key once it is chosen */
@@ -23,7 +21,6 @@ export const PRACTICE_GRADES: PracticeGrade[] = [
     key: "again",
     label: "Errei",
     hotkey: "1",
-    hint: "reaprende agora",
     barClass: "border-srs-apprentice",
     fillClass: "bg-srs-apprentice",
   },
@@ -31,7 +28,6 @@ export const PRACTICE_GRADES: PracticeGrade[] = [
     key: "hard",
     label: "Difícil",
     hotkey: "2",
-    hint: "volta em ~1 dia",
     barClass: "border-srs-guru",
     fillClass: "bg-srs-guru",
   },
@@ -39,7 +35,6 @@ export const PRACTICE_GRADES: PracticeGrade[] = [
     key: "good",
     label: "Bom",
     hotkey: "3",
-    hint: "volta em ~3 dias",
     barClass: "border-srs-master",
     fillClass: "bg-srs-master",
   },
@@ -47,7 +42,6 @@ export const PRACTICE_GRADES: PracticeGrade[] = [
     key: "easy",
     label: "Fácil",
     hotkey: "4",
-    hint: "volta em ~7 dias",
     barClass: "border-srs-enlightened",
     fillClass: "bg-srs-enlightened",
   },
@@ -66,8 +60,7 @@ export function gradeByHotkey(hotkey: string): PracticeGrade | undefined {
   return PRACTICE_GRADES.find((grade) => grade.hotkey === hotkey);
 }
 
-/** The revealed middle's consequence line, e.g. "Bom · volta em ~3 dias". */
+/** The revealed middle's consequence line: just the chosen grade's label. */
 export function gradeConsequence(rating: SrsRating): string {
-  const grade = gradeOf(rating);
-  return `${grade.label} · ${grade.hint}`;
+  return gradeOf(rating).label;
 }

@@ -159,7 +159,7 @@ rollout decision, not here.
 | `CharacterTileGrid` | Dashboard, Extra Study | Hanzi-only square tiles (no pinyin, no meaning), 54px desktop / 44px mobile, fluid `w-full` inside the grid, group-coloured bottom border, ghost/bolt badges shrunk to fit. The dashboard variant ends in a dashed **+** tile that appends the next batch. |
 | `SrsHalfPie` | Dashboard | HanziHero-style 180° ring split by the five display groups in `GROUP_COLOR` order, total in the centre, two-column count legend underneath; 224px desktop / 160px mobile; renders an empty ring at zero items. |
 | `SrsStageChip` | item list, item detail, dashboard, practice header | The single place the five display-group colours meet their labels. |
-| `PracticeDock` | Lesson, Review, Practice | The four note keys with hotkey chip, SRS hint and a 4px stage-hue left bar; the chosen key fills with its stage hue and keeps the white ring, the others recede in label only; rollback and advance sit with it. Mobile renders one 44px row of keys plus a full-width advance button. |
+| `PracticeDock` | Lesson, Review, Practice | The four note keys with hotkey chip and a 4px stage-hue left bar; the chosen key fills with its stage hue and keeps the white ring, the others recede in label only; rollback and advance sit with it. Mobile renders one 44px row of keys plus a full-width advance button. |
 | `StrokePlayer` | practice (`info` phase, `revealed` swap), item detail | Renders exactly one character, fixed square (175px desktop / 150px mobile), with a **44×44 character picker** above it whenever the item has more than one character, a per-character counter (`4/7 · traço 1/6`) and ◀ ▶ stepping that character's strokes. Switching characters never resizes the box. |
 | `FlipCards` | practice prompt/revealed | One tile per character occurrence (duplicate glyphs keyed per occurrence), shrinking per character to a 56px floor, then wrapping into balanced rows; tile radius follows the proportional rule. |
 | `WordInspector` | Reading desktop rail | Persistent word detail: hanzi, tone-coloured pinyin, POS, definitions, extra-word flag, **Adicionar ao estudo** with a `Na fila` state; never covers the text. |
@@ -317,7 +317,7 @@ Adopted from [Prototype: Lesson, Review and Practice](https://github.com/luiznaa
   cyan/sky (Prática) — practice has its own colour.
 - The question strip overlaps the band's lower edge.
 - Middle area is phase-specific: the paper in `prompt`, the study hint in `info`, and in
-  `revealed` the consequence of the chosen note ("Bom · volta em ~3 dias").
+  `revealed` the chosen note's bare label (e.g. `Bom`).
 - `PracticeDock` at the bottom: four note keys, `↩ Rollback`, keyboard legend, `Próximo`.
 
 **Mobile (390px and up)**:
@@ -334,7 +334,7 @@ Adopted from [Prototype: Lesson, Review and Practice](https://github.com/luiznaa
   pill swaps the cards for the player in place and **← Cartões** swaps back. The toggle is
   shared by the desktop stage and the phone frame.
 
-**Grade keys** — unselected: `bg-slate-900`, white label, hotkey chip, SRS hint, and a 4px
+**Grade keys** — unselected: `bg-slate-900`, white label, hotkey chip, and a 4px
 left bar in the note's stage hue. Selected: the whole key fills with that hue and keeps the
 white ring; the other three recede in label only, their bars keeping colour.
 

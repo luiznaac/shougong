@@ -143,6 +143,8 @@ describe("Quiz interaction", () => {
 
     await user.click(screen.getByRole("button", { name: /^Bom/ }));
 
+    expect(screen.getByText("Bom", { selector: "p" })).toBeTruthy();
+    expect(screen.queryByText(/volta em|reaprende/)).toBeNull();
     expect((screen.getByRole("button", { name: /Próximo/ }) as HTMLButtonElement).disabled).toBe(
       false,
     );
