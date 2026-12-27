@@ -6,13 +6,7 @@ import { StrokeOrder } from "./StrokeOrder.tsx";
  * Word-level wrapper around `StrokeOrder`: splits a (possibly multi-character)
  * word into individual hanzi and lets the user pick which one to inspect.
  */
-export function StrokeOrderPanel({
-  word,
-  sizePx,
-}: {
-  word: string;
-  sizePx?: number;
-}) {
+export function StrokeOrderPanel({ word, sizePx }: { word: string; sizePx?: number }) {
   const chars = useMemo(() => keyedOccurrences([...word], (char) => char), [word]);
   const [activeIdx, setActiveIdx] = useState(0);
   const active = chars[Math.min(activeIdx, chars.length - 1)]?.item ?? chars[0]?.item ?? "";

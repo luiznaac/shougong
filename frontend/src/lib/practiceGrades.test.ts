@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { PRACTICE_GRADES, gradeByHotkey, gradeConsequence, gradeOf } from "./practiceGrades.ts";
+import { gradeByHotkey, gradeConsequence, gradeOf, PRACTICE_GRADES } from "./practiceGrades.ts";
 
 describe("practice grade keys", () => {
   it("keeps the runner's note order and hotkeys", () => {

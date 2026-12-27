@@ -3,10 +3,10 @@ import { useNavigate } from "react-router-dom";
 import { useExtraStudy } from "../api/queries.ts";
 import type { ExtraStudy } from "../api/types.ts";
 import {
+  defaultRange,
   EXTRA_STUDY_BUCKETS,
   type ExtraStudyBucket,
   type ExtraStudyRange,
-  defaultRange,
   rangeInstants,
 } from "../lib/extraStudy.ts";
 import { CharacterTileGrid } from "./CharacterTileGrid.tsx";

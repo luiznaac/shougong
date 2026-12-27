@@ -13,7 +13,7 @@ import type { SrsRating, StudyItem } from "../api/types.ts";
 import { handwritingCanvasCap } from "../lib/handwriting.ts";
 import { isTypingTarget } from "../lib/keyboard.ts";
 import { useAutoReveal, useHandwritingEnabled } from "../lib/localSettings.ts";
-import { PATHS, itemPath } from "../lib/navigation.ts";
+import { itemPath, PATHS } from "../lib/navigation.ts";
 import { gradeByHotkey, gradeConsequence } from "../lib/practiceGrades.ts";
 import {
   NEXT_LABEL,
@@ -27,10 +27,10 @@ import {
 } from "../lib/quizPractice.ts";
 import { STAGE_HORIZONTAL_PADDING } from "../lib/safeArea.ts";
 import {
-  type SlotCapture,
   afterCharacterComplete,
   revealTarget,
   rollbackStep,
+  type SlotCapture,
 } from "../lib/selfCheck.ts";
 import { useMediaQuery } from "../lib/useMediaQuery.ts";
 import { HandwritingQuiz, type HandwritingStepProps } from "./HandwritingQuiz.tsx";

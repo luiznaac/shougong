@@ -1,9 +1,9 @@
 import { usePriorityActions } from "../api/queries.ts";
 import type { StudyItem } from "../api/types.ts";
 import {
-  PRIORITY_HINT,
   isLearning,
   isPinned,
+  PRIORITY_HINT,
   priorityErrorMessage,
   priorityStatus,
 } from "../lib/lessonQueue.ts";

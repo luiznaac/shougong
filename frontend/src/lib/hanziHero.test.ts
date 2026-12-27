@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { ApiError } from "../api/client.ts";
-import { SYNC_UNAVAILABLE_MESSAGE, connectErrorMessage, isSessionExpired } from "./hanziHero.ts";
+import { connectErrorMessage, isSessionExpired, SYNC_UNAVAILABLE_MESSAGE } from "./hanziHero.ts";
 
 describe("isSessionExpired", () => {
   it("recognises the reconnect-required code the sync maps an expired session to", () => {

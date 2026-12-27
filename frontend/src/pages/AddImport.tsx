@@ -2,9 +2,9 @@ import { Navigate, useLocation } from "react-router-dom";
 import { useStudyOverview } from "../api/queries.ts";
 import { CsvImportPanel } from "../components/CsvImportPanel.tsx";
 import { DictionarySearchPanel } from "../components/DictionarySearchPanel.tsx";
+import { Icon } from "../components/icons.tsx";
 import { PageHeader } from "../components/PageHeader.tsx";
 import { Skeleton } from "../components/Skeleton.tsx";
-import { Icon } from "../components/icons.tsx";
 import { PATHS } from "../lib/navigation.ts";
 import { useMediaQuery } from "../lib/useMediaQuery.ts";
 

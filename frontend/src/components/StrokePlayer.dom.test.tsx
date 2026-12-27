@@ -39,6 +39,7 @@ function renderPlayer(
       {field === "textarea" ? (
         <textarea aria-label="anotacao" />
       ) : field === "contenteditable" ? (
+        // biome-ignore lint/a11y/useSemanticElements: the test exercises a contenteditable div as the typing field
         <div aria-label="anotacao" contentEditable role="textbox" tabIndex={0} />
       ) : field === "input" ? (
         <input aria-label="anotacao" />

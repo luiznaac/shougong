@@ -6,13 +6,7 @@ import { StrokeGlyph } from "./StrokeGlyph.tsx";
  * Pleco-style stroke order viewer for a single character: full outline shown
  * faintly, strokes revealed one at a time via Prev/Next — no auto-animation.
  */
-export function StrokeOrder({
-  character,
-  sizePx = 160,
-}: {
-  character: string;
-  sizePx?: number;
-}) {
+export function StrokeOrder({ character, sizePx = 160 }: { character: string; sizePx?: number }) {
   const { data, isLoading, error } = useCharacterStrokes(character);
   const [revealed, setRevealed] = useState(0);
 

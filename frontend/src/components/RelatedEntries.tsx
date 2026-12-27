@@ -21,13 +21,7 @@ const RELATED_PAGE_SIZE = 8;
  * list with "Carregar mais" on mobile. A queued word links to its study item;
  * an unqueued one can be added inline.
  */
-export function RelatedEntries({
-  entryId,
-  layout,
-}: {
-  entryId: number;
-  layout: Presentation;
-}) {
+export function RelatedEntries({ entryId, layout }: { entryId: number; layout: Presentation }) {
   return layout === "desktop" ? (
     <DesktopRelated entryId={entryId} />
   ) : (
