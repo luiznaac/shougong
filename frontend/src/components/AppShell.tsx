@@ -3,16 +3,16 @@ import { Link, Outlet, useLocation, useNavigate } from "react-router-dom";
 import { useStudyOverview } from "../api/queries.ts";
 import {
   AJUSTES,
+  isActiveSection,
+  isMaisTabActive,
   MAIS_ITEMS,
   MOBILE_TABS,
   PATHS,
   SECTIONS,
-  isActiveSection,
-  isMaisTabActive,
 } from "../lib/navigation.ts";
 import { DOCKED_BOTTOM, SAFE_AREA_BOTTOM, SAFE_AREA_TOP } from "../lib/safeArea.ts";
-import { Skeleton } from "./Skeleton.tsx";
 import { Icon } from "./icons.tsx";
+import { Skeleton } from "./Skeleton.tsx";
 
 const desktopLinkClass = (active: boolean) =>
   [

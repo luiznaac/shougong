@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
-  type SlotCapture,
   afterCharacterComplete,
   revealTarget,
   rollbackStep,
+  type SlotCapture,
   slotState,
 } from "./selfCheck.ts";
 

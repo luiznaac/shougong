@@ -9,16 +9,16 @@ import {
 import type { BatchImportOutcome, HanziHeroStatus, HanziHeroSyncResponse } from "../api/types.ts";
 import { formatDateTime, fromNow } from "../lib/format.ts";
 import {
-  SYNC_UNAVAILABLE_MESSAGE,
   applyOutcomePatch,
   connectErrorMessage,
   isSessionExpired,
+  SYNC_UNAVAILABLE_MESSAGE,
 } from "../lib/hanziHero.ts";
 import { CandidatePicker } from "./CandidatePicker.tsx";
+import { Icon } from "./icons.tsx";
 import { Panel } from "./Panel.tsx";
 import { Pinyin } from "./Pinyin.tsx";
 import { PanelState } from "./QueryState.tsx";
-import { Icon } from "./icons.tsx";
 
 const STEPS = ["Conectar", "Sincronizar", "Resultado"] as const;
 const STEP_CONNECT = 1;
@@ -320,6 +320,7 @@ function ResultTiles({ result }: { result: HanziHeroSyncResponse }) {
         return (
           <div
             key={group.key}
+            role="note"
             aria-label={`${group.tileLabel}: ${value}`}
             className="rounded-lg bg-slate-950/50 px-3 py-2 ring-1 ring-white/5"
           >

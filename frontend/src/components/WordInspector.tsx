@@ -5,9 +5,9 @@ import type { ReadingToken } from "../api/types.ts";
 import { partOfSpeechLabel } from "../i18n/partOfSpeech.ts";
 import { DOCKED_BOTTOM, SAFE_AREA_BOTTOM } from "../lib/safeArea.ts";
 import { EmptyState } from "./EmptyState.tsx";
+import { Icon } from "./icons.tsx";
 import { Panel } from "./Panel.tsx";
 import { Pinyin } from "./Pinyin.tsx";
-import { Icon } from "./icons.tsx";
 
 /**
  * The persistent desktop word inspector. It sits in the right rail, so looking a
@@ -31,13 +31,7 @@ export function WordInspector({ token }: { token: ReadingToken | null }) {
 }
 
 /** The mobile sticky bottom word card: a dismissible sheet above the tab bar. */
-export function WordSheet({
-  token,
-  onDismiss,
-}: {
-  token: ReadingToken;
-  onDismiss: () => void;
-}) {
+export function WordSheet({ token, onDismiss }: { token: ReadingToken; onDismiss: () => void }) {
   return (
     <dialog
       open

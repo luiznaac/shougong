@@ -7,9 +7,9 @@ import { parseStudyItemsCsv } from "../lib/csv.ts";
 import { CandidatePicker } from "./CandidatePicker.tsx";
 import { DataList, type DataListColumn } from "./DataList.tsx";
 import { EmptyState } from "./EmptyState.tsx";
+import { Icon } from "./icons.tsx";
 import { Pager } from "./Pager.tsx";
 import { Panel } from "./Panel.tsx";
-import { Icon } from "./icons.tsx";
 
 // Client-only states layered on top of the backend's row status: a row starts
 // "pending" (not sent yet), becomes "loading" while its request is in flight,
@@ -71,6 +71,7 @@ function SummaryTiles({
       {tiles.map((tile) => (
         <div
           key={tile.label}
+          role="note"
           aria-label={`${tile.label}: ${tile.value}`}
           className="rounded-lg bg-slate-950/50 px-3 py-2 ring-1 ring-white/5"
         >

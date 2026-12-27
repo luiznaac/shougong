@@ -3,8 +3,8 @@ import { ApiError } from "../api/client.ts";
 import type { StudyItem } from "../api/types.ts";
 import { studyItem } from "../test/studyItemFixture.ts";
 import {
-  PRIORITY_CONFLICT_MESSAGE,
   applyCachedPriority,
+  PRIORITY_CONFLICT_MESSAGE,
   predictPriorityPosition,
   priorityErrorMessage,
   priorityStatus,

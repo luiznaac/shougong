@@ -6,12 +6,12 @@ import { CHARACTER_GRID_CLASS, CharacterTileGrid } from "../components/Character
 import { EmptyState } from "../components/EmptyState.tsx";
 import { ExtraStudyPanel } from "../components/ExtraStudyPanel.tsx";
 import { ItemsLearnedChart } from "../components/ItemsLearnedChart.tsx";
+import { Icon } from "../components/icons.tsx";
 import { PageHeader } from "../components/PageHeader.tsx";
 import { Panel } from "../components/Panel.tsx";
 import { Skeleton } from "../components/Skeleton.tsx";
 import { SrsHalfPie } from "../components/SrsHalfPie.tsx";
 import { UpcomingReviews } from "../components/UpcomingReviews.tsx";
-import { Icon } from "../components/icons.tsx";
 
 type CharacterFilter = "all" | "leeches";
 

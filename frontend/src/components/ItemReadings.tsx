@@ -189,13 +189,7 @@ function ReadingDetail({
   );
 }
 
-function MatchSnippet({
-  summary,
-  size,
-}: {
-  summary: ReadingSummary;
-  size: "sm" | "base";
-}) {
+function MatchSnippet({ summary, size }: { summary: ReadingSummary; size: "sm" | "base" }) {
   const match: ReadingMatch | null = summary.match;
   return (
     <p
