@@ -3,21 +3,20 @@ import { afterEach } from "vitest";
 
 afterEach(cleanup);
 
-// jsdom ships no matchMedia. The app reads breakpoints through
-// `useSyncExternalStore`; tests default to the mobile presentation, and a test
-// can override `window.matchMedia` when it needs the desktop branch.
-if (typeof window.matchMedia !== "function") {
-  Object.defineProperty(window, "matchMedia", {
-    writable: true,
-    value: (query: string) => ({
-      matches: false,
-      media: query,
-      onchange: null,
-      addListener: () => {},
-      removeListener: () => {},
-      addEventListener: () => {},
-      removeEventListener: () => {},
-      dispatchEvent: () => false,
-    }),
-  });
-}
+// The app reads breakpoints through `useSyncExternalStore`; tests default to the
+// mobile presentation, and a test can override `window.matchMedia` when it needs
+// the desktop branch. jsdom 31.1+ ships its own `matchMedia` (with a 1024x768
+// viewport that matches the desktop breakpoint), so always install the default.
+Object.defineProperty(window, "matchMedia", {
+  writable: true,
+  value: (query: string) => ({
+    matches: false,
+    media: query,
+    onchange: null,
+    addListener: () => {},
+    removeListener: () => {},
+    addEventListener: () => {},
+    removeEventListener: () => {},
+    dispatchEvent: () => false,
+  }),
+});
