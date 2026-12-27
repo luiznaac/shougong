@@ -14,7 +14,10 @@ export interface PriorityActionsProps {
 export function PriorityAlert({
   error,
   className = "",
-}: { error: string | null; className?: string }) {
+}: {
+  error: string | null;
+  className?: string;
+}) {
   if (!error) return null;
   return (
     <p role="alert" className={`text-sm text-rose-400 ${className}`.trim()}>

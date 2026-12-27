@@ -20,7 +20,7 @@ function ProgressSegments({
   className?: string;
 }) {
   return (
-    <div className={`flex gap-1 ${className}`} aria-label="Progresso da sessão">
+    <div className={`flex gap-1 ${className}`} role="note" aria-label="Progresso da sessão">
       {Array.from({ length: count }, (_, position) => ({ position })).map(({ position }) => {
         const grade = grades[position];
         const tone = grade
@@ -137,6 +137,7 @@ export function PracticeBand({
           className={`ml-auto flex items-center gap-4 text-white/85 tabular-nums ${
             mobile ? "text-[10px]" : "text-xs"
           }`}
+          role="note"
           aria-label="Progresso da sessão"
         >
           <span title="Concluídos">✓ {progress.done}</span>
@@ -201,6 +202,7 @@ export function PracticeBand({
           {hasSynonyms && (
             <div
               className="practice-meaning-chips flex w-full flex-nowrap items-center justify-center gap-1.5"
+              role="note"
               aria-label="Sinônimos"
             >
               {synonyms.map((synonym) => (

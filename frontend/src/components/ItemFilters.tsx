@@ -4,11 +4,11 @@ import { POS_TAG_OPTIONS } from "../i18n/posTag.ts";
 import { SORT_ORDER, sortOrderLabel } from "../i18n/sortOrder.ts";
 import { srsStateLabel } from "../i18n/srsState.ts";
 import {
+  dueRangePatch,
   HANDWRITING_LEVELS,
+  hasFilters,
   type ItemIndexState,
   SRS_STATES,
-  dueRangePatch,
-  hasFilters,
   toggleValue,
 } from "../lib/itemIndex.ts";
 import { levelLabel } from "./HskChip.tsx";

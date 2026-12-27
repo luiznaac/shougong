@@ -17,15 +17,15 @@ import { SrsStageChip } from "../components/SrsStageChip.tsx";
 import { srsStateLabel } from "../i18n/srsState.ts";
 import { formatDate, fromNow } from "../lib/format.ts";
 import {
+  hasFilters,
   ITEM_PAGE_SIZE,
   type ItemIndexState,
-  hasFilters,
   itemIndexQuery,
   itemIndexRequests,
   parseItemIndex,
   serializeItemIndex,
 } from "../lib/itemIndex.ts";
-import { PATHS, itemPath } from "../lib/navigation.ts";
+import { itemPath, PATHS } from "../lib/navigation.ts";
 import { pageCount, pageOffset } from "../lib/pagination.ts";
 import { useMediaQuery } from "../lib/useMediaQuery.ts";
 

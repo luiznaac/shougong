@@ -1,10 +1,10 @@
 import { describe, expect, it } from "vitest";
 import {
+  isActiveSection,
+  isMaisTabActive,
   MAIS_ITEMS,
   MOBILE_TABS,
   SECTIONS,
-  isActiveSection,
-  isMaisTabActive,
 } from "./navigation.ts";
 
 describe("global sections", () => {

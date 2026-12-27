@@ -56,6 +56,7 @@ export function FlipTile({
       </div>
       {!hidden && (
         <span
+          role="img"
           aria-label={`Nível de escrita de ${char}: ${writingLevel == null ? "desconhecido" : writingLevel}`}
           title={
             writingLevel == null

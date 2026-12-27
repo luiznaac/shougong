@@ -1,6 +1,6 @@
 import type { StudyItem } from "../api/types.ts";
-import { StudyItemTile } from "./StudyItemTile.tsx";
 import { Icon } from "./icons.tsx";
+import { StudyItemTile } from "./StudyItemTile.tsx";
 
 /** The fluid tile flow shared by the grid and its loading skeleton. */
 export const CHARACTER_GRID_CLASS =
